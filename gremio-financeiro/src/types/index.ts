@@ -42,7 +42,8 @@ export interface Account {
   id: string;
   name: string;
   type: AccountType;
-  balance: number;           // Decimal como number (centavos internamente)
+  initialBalance: number;    // Saldo inicial em centavos; não muda com movimentações
+  balance: number;           // Saldo atual = initialBalance + movimentações
   isActive: boolean;
   description?: string;
   createdAt: string;
@@ -307,7 +308,7 @@ export interface YearlyComparison {
 
 export const ALLOWED_MILITARY_RANKS: { value: AllowedMilitaryRank; label: string; order: number }[] = [
   { value: 'SD_RC', label: 'Soldado Recruta', order: 1 },
-  { value: 'SD_ENG', label: 'Soldado Engajado', order: 2 },
+  { value: 'SD_ENG', label: 'Soldado', order: 2 },
   { value: 'CB', label: 'Cabo', order: 3 },
 ];
 

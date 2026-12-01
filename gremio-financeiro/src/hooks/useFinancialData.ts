@@ -2,8 +2,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   db, formatBRL, parseBRL, formatDateBR, getCurrentMonthYear, updateAllAccountBalances,
-  addAttachment, getAttachments, deleteAttachment, recordMemberPayment, recordMemberPayments,
-  deleteMemberPaymentRecord,
+  addAttachment, getAttachments, deleteAttachment,
+  recordMemberPayment, recordMemberPayments, deleteMemberPaymentRecord,
 } from '../db';
 import { fileToDataUrl } from '../lib/attachment';
 import {
@@ -51,14 +51,17 @@ export function useAccount(id: string) {
 export function useCreateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => {
+    mutationFn: async (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt' | 'balance'>) => {
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
-      await db.accounts.add({ ...account, id, createdAt: now, updatedAt: now });
-      return { ...account, id, createdAt: now, updatedAt: now };
+      const initialBalance = account.initialBalance ?? 0;
+      await db.accounts.add({ ...account, id, initialBalance, balance: initialBalance, createdAt: now, updatedAt: now });
+      await db.updateAccountBalance(id);
+      return { ...account, id, initialBalance, createdAt: now, updatedAt: now };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
     },
   });
 }
@@ -68,9 +71,11 @@ export function useUpdateAccount() {
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Account> }) => {
       await db.accounts.update(id, { ...data, updatedAt: new Date().toISOString() });
+      if (data.initialBalance !== undefined) await db.updateAccountBalance(id);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
     },
   });
 }

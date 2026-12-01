@@ -38,7 +38,7 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
   const defaultValues: AccountFormData = {
     name: initialData?.name || '',
     type: initialData?.type || 'CASH',
-    balance: initialData ? (initialData.balance / 100).toFixed(2).replace('.', ',') : '',
+    balance: initialData ? ((initialData.initialBalance ?? initialData.balance) / 100).toFixed(2).replace('.', ',') : '',
     isActive: initialData?.isActive ?? true,
     description: initialData?.description || '',
   };
@@ -62,7 +62,7 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
     const accountData = {
       name: data.name,
       type: data.type as AccountType,
-      balance: balanceCents,
+      initialBalance: balanceCents,
       isActive: data.isActive,
       description: data.description,
     };
@@ -110,13 +110,14 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
           </div>
 
           <Input
-            label="Saldo Inicial (R$)"
+            label="Saldo inicial (R$)"
             placeholder="0,00"
             value={watchedBalance}
             onChange={(e) => setValue('balance', formatAmount(e.target.value))}
             {...register('balance')}
             error={errors.balance?.message}
             inputMode="decimal"
+            hint="Valor inicial da conta. Entradas, despesas e transferências atualizam o saldo atual automaticamente."
           />
 
           <div className="flex items-center gap-4">

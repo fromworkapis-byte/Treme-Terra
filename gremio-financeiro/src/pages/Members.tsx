@@ -2,13 +2,12 @@
 import * as React from 'react';
 import { useState } from 'react';
 import {
-  Plus, Search, Edit, Trash, ChevronLeft, ChevronRight, Camera, QrCode,
-  AlertCircle, CheckCircle, X, Paperclip, ListChecks, Loader2, GripVertical, Upload, Filter, Clipboard,
+  Plus, Edit, Trash, ChevronLeft, ChevronRight, Camera, QrCode,
+  AlertCircle, X, Paperclip, ListChecks, Loader2, GripVertical, Upload, Clipboard,
 } from 'lucide-react';
 import {
   Button, Input, Select, Badge, Card, CardContent, Table, TableHeader, TableBody,
-  TableRow, TableCell, TableHead, ScrollArea, Modal, Tabs, TabsList, TabsTrigger, TabsContent,
-  Checkbox, DatePicker,
+  TableRow, TableCell, TableHead, ScrollArea, Modal, Checkbox, DatePicker,
 } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import {
@@ -16,15 +15,15 @@ import {
   useRecordMemberPaymentsBulk, useDeleteMemberPayment, useUploadAttachment, useReorderMembers,
 } from '../hooks/useFinancialData';
 import { useMemberDragReorder } from '../hooks/useMemberDragReorder';
-import { buildChargeImage } from '../lib/chargeImage';
+
 import {
   formatBRL, formatDateBR, getCurrentMonthYear, getPreviousMonthYear, getNextMonthYear,
   parseBRL, parseDateBR,
 } from '../db';
 import {
-  AttachmentList, MemberForm, MemberImportForm, ReceiptField, ReceiptPaymentForm,
+  AttachmentList, MemberForm, MemberImportForm, ReceiptPaymentForm,
 } from '../components/forms';
-import { buildCharge, buildGroupCharge, getBillingSettings, monthLabel, resolveGroupQr } from '../lib/billing';
+import { buildCharge, buildGroupCharge, getBillingSettings, monthLabel } from '../lib/billing';
 import { buildPixQr } from '../lib/pix';
 import { CURRENT_USER } from '../lib/currentUser';
 import type { Member } from '../types';
@@ -41,8 +40,9 @@ function amountInput(cents: number) {
   return (cents / 100).toFixed(2).replace('.', ',');
 }
 
-function rankBadgeVariant(rank: string): 'success' | 'warning' {
-  return rank === 'CB' ? 'success' : 'warning';
+/** Cabo = verde (success), Soldado = azul (info). Cores diferenciadas. */
+function rankBadgeVariant(rank: string): 'success' | 'info' {
+  return rank === 'CB' ? 'success' : 'info';
 }
 
 async function copyTextAndImage(text: string, dataUrl: string) {
@@ -59,6 +59,7 @@ export function Members() {
   const [search, setSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<'ACTIVE' | 'INACTIVE' | ''>('');
   const [selectedRank, setSelectedRank] = useState('');
+
   const [showForm, setShowForm] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -70,7 +71,6 @@ export function Members() {
   const [qr, setQr] = useState<{ name: string; dataUrl: string; payload: string } | null>(null);
   const [message, setMessage] = useState('');
   const [editMode, setEditMode] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
   const [monthlyAmount, setMonthlyAmount] = useState(2000);
 
   const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
@@ -89,7 +89,7 @@ export function Members() {
   React.useEffect(() => {
     setSelectedPendingIds([]);
     setBulkError('');
-  }, [selectedMonth, search, selectedStatus, selectedRank]);
+  }, [selectedMonth, search, selectedStatus, selectedRank, paymentFilter]);
 
   const { data: members, isLoading } = useMembers();
   const { data: paymentStatus, isLoading: statusLoading } = useMemberPaymentStatus(selectedMonth);
@@ -122,56 +122,35 @@ export function Members() {
     return options;
   }, [members]);
 
-  const drag = useMemberDragReorder({
-    members: members || [],
-    visibleMembers: filteredMembers,
-    onReorder: orderedIds => {
-      setOrderError('');
-      reorderMembers.mutate(orderedIds, {
-        onError: () => setOrderError('Não foi possível salvar a nova ordem de antiguidade.'),
-      });
-    },
-  });
-
   const visibleMemberIds = React.useMemo(() => new Set(filteredMembers.map(member => member.id)), [filteredMembers]);
   const visiblePaymentStatuses = React.useMemo(
     () => (paymentStatus || []).filter(status => visibleMemberIds.has(status.member.id)),
     [paymentStatus, visibleMemberIds],
   );
-  const pendingStatuses = visiblePaymentStatuses.filter(status => !status.paid);
-  const paidCount = paymentStatus?.filter(status => status.paid).length || 0;
-  const pendingCount = paymentStatus?.filter(status => !status.paid).length || 0;
-  const collected = paymentStatus?.reduce((total, status) => total + status.amount, 0) || 0;
+  const filteredPaymentStatuses = React.useMemo(() => {
+    if (paymentFilter === 'PAID') return visiblePaymentStatuses.filter(status => status.paid);
+    if (paymentFilter === 'PENDING') return visiblePaymentStatuses.filter(status => !status.paid);
+    return visiblePaymentStatuses;
+  }, [visiblePaymentStatuses, paymentFilter]);
+  const pendingStatuses = filteredPaymentStatuses.filter(status => !status.paid);
+  const paidCount = (paymentStatus || []).filter(status => status.paid).length;
+  const pendingCount = (paymentStatus || []).filter(status => !status.paid).length;
+  const collected = (paymentStatus || []).reduce((total, status) => total + status.amount, 0);
   const allPendingSelected = pendingStatuses.length > 0 && selectedPendingIds.length === pendingStatuses.length;
-  const activeFilterCount = [search.trim(), selectedStatus, selectedRank].filter(Boolean).length;
+  const activeFilterCount = [search.trim(), selectedStatus, selectedRank, paymentFilter !== 'ALL' ? paymentFilter : ''].filter(Boolean).length;
 
   const handleGenerateCharge = async () => {
     setMessage('');
     try {
       const settings = await getBillingSettings();
-      if (!settings.qrCodeImage.trim() && !settings.pixKey.trim()) {
-        throw new Error('Configure a chave PIX ou salve a imagem do QR Code em Configurações → Cobrança.');
-      }
-      const { txid, message: chargeText } = buildGroupCharge({
+      const { message: chargeText } = buildGroupCharge({
         monthYear: selectedMonth,
         description: settings.chargeDescription,
         amountCents: settings.monthlyAmount,
         customMessage: settings.chargeMessage,
       });
-      const qrDataUrl = await resolveGroupQr({
-        settings,
-        txid,
-        description: settings.chargeDescription,
-        amountCents: settings.monthlyAmount,
-      });
-      try {
-        const chargeImage = await buildChargeImage({ message: chargeText, qrDataUrl });
-        await copyTextAndImage(chargeText, chargeImage);
-        setMessage(`Imagem com texto e QR Code de ${monthLabel(selectedMonth)} copiada. Cole no WhatsApp.`);
-      } catch {
-        await navigator.clipboard.writeText(chargeText);
-        setMessage(`Texto de ${monthLabel(selectedMonth)} copiado. O navegador não copiou a imagem; baixe o QR Code em Configurações → Cobrança.`);
-      }
+      await navigator.clipboard.writeText(chargeText);
+      setMessage(`Cobrança de ${monthLabel(selectedMonth)} copiada. Cole no WhatsApp.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Não foi possível copiar a cobrança');
     }
@@ -239,6 +218,14 @@ export function Members() {
       : current.filter(id => id !== memberId));
   };
 
+  const clearFilters = () => {
+    setSearch('');
+    setSelectedStatus('');
+    setSelectedRank('');
+    setPaymentFilter('ALL');
+    setSelectedPendingIds([]);
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -268,6 +255,7 @@ export function Members() {
         </div>
       )}
 
+      {/* Card de resumo do mês */}
       <Card>
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -291,7 +279,7 @@ export function Members() {
 
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-lg border border-border/70 bg-tertiary/30 p-3">
-              <p className="text-xl font-semibold text-text-primary">{members?.length || 0}</p>
+              <p className="text-xl font-semibold text-text-primary">{filteredMembers.length}</p>
               <p className="text-xs text-text-muted">Integrantes cadastrados</p>
             </div>
             <div className="rounded-lg border border-border/70 bg-tertiary/30 p-3">
@@ -310,111 +298,103 @@ export function Members() {
         </CardContent>
       </Card>
 
-      <Tabs value="contributions" className="w-full">
-        <TabsList className="grid w-full grid-cols-1">
-          <TabsTrigger value="contributions">Efetivo</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="contributions" className="space-y-4">
-          <Card>
-            <CardContent className="pt-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <Input
-                  placeholder="Buscar por nome ou posto..."
-                  value={search}
-                  onChange={event => setSearch(event.target.value)}
-                  className="sm:max-w-sm"
-                />
-                <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-                  {activeFilterCount > 0 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => { setSearch(''); setSelectedStatus(''); setSelectedRank(''); }}
-                    >
-                      <X className="mr-1 h-4 w-4" /> Limpar filtros
-                    </Button>
-                  )}
-                  <Button type="button" variant="outline" size="sm" onClick={() => setShowFilters(value => !value)}>
-                    <Filter className="mr-2 h-4 w-4" />
-                    Filtrar{activeFilterCount ? ` (${activeFilterCount})` : ''}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={editMode ? 'primary' : 'outline'}
-                    size="sm"
-                    onClick={() => setEditMode(value => !value)}
-                  >
-                    <Edit className="mr-2 h-4 w-4" />
-                    {editMode ? 'Concluir edição' : 'Editar efetivo'}
-                  </Button>
-                </div>
-              </div>
-              {showFilters && (
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Select
-                    label="Status"
-                    options={[{ value: '', label: 'Todos' }, { value: 'ACTIVE', label: 'Ativos' }, { value: 'INACTIVE', label: 'Inativos' }]}
-                    value={selectedStatus}
-                    onChange={event => setSelectedStatus(event.target.value as 'ACTIVE' | 'INACTIVE' | '')}
-                  />
-                  <Select
-                    label="Posto/Grad"
-                    options={[{ value: '', label: 'Todos' }, ...rankOptions]}
-                    value={selectedRank}
-                    onChange={event => setSelectedRank(event.target.value)}
-                  />
-                </div>
+      {/* Card único: busca, filtros, atualização em lote e lista de integrantes */}
+      <Card>
+        <CardContent className="pt-6">
+          {/* Busca + filtros + ações (alinhados na mesma linha) */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-end">
+            <div className="min-w-0 flex-1">
+              <Input
+                label="Buscar"
+                placeholder="Nome ou posto..."
+                value={search}
+                onChange={event => setSearch(event.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:w-[560px]">
+              <Select
+                label="Pagamento"
+                options={[
+                  { value: 'ALL', label: 'Todos' },
+                  { value: 'PAID', label: 'Já pagaram' },
+                  { value: 'PENDING', label: 'Faltam pagar' },
+                ]}
+                value={paymentFilter}
+                onChange={event => setPaymentFilter(event.target.value as 'ALL' | 'PAID' | 'PENDING')}
+              />
+              <Select
+                label="Graduação"
+                options={[{ value: '', label: 'Todas' }, ...rankOptions]}
+                value={selectedRank}
+                onChange={event => setSelectedRank(event.target.value)}
+              />
+              <Select
+                label="Situação"
+                options={[{ value: '', label: 'Todos' }, { value: 'ACTIVE', label: 'Ativos' }, { value: 'INACTIVE', label: 'Inativos' }]}
+                value={selectedStatus}
+                onChange={event => setSelectedStatus(event.target.value as 'ACTIVE' | 'INACTIVE' | '')}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 xl:pb-0.5">
+              {activeFilterCount > 0 && (
+                <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                  <X className="mr-1 h-4 w-4" /> Limpar
+                </Button>
               )}
-            </CardContent>
-          </Card>
+              {!editMode && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowBulk(value => !value)}>
+                  <ListChecks className="mr-2 h-4 w-4" />
+                  {showBulk ? 'Fechar lote' : 'Atualizar vários'}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant={editMode ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setEditMode(value => !value)}
+              >
+                <Edit className="mr-2 h-4 w-4" />
+                {editMode ? 'Concluir' : 'Editar efetivo'}
+              </Button>
+            </div>
+          </div>
 
-          {!editMode && pendingStatuses.length > 0 && (
-            <Card>
-              <CardContent className="pt-6">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <ListChecks className="h-4 w-4 text-warning" />
-                    <p className="text-sm font-medium text-text-primary">Atualizar vários pagamentos</p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSelectedPendingIds(pendingStatuses.map(status => status.member.id))}
-                  >
-                    Selecionar todos os pendentes
-                  </Button>
-                </div>
-                <p className="mb-3 text-xs text-text-muted">
-                  Valor padrão: {formatBRL(monthlyAmount)}. Digite outro valor se houver atraso.
-                </p>
-                <div className="mx-auto flex max-w-3xl flex-col gap-4 sm:flex-row sm:items-end sm:justify-center">
-                  <Input
-                    label="Valor por integrante (R$)"
-                    inputMode="decimal"
-                    value={bulkAmount}
-                    onChange={event => setBulkAmount(event.target.value)}
-                    className="sm:w-56"
-                  />
-                  <DatePicker label="Data do pagamento" value={bulkDate} onChange={event => setBulkDate(event.target.value)} className="sm:w-56" />
-                  <Button type="button" variant="success" className="shrink-0" onClick={handleBulkPay} disabled={bulkRecordPayment.isPending}>
-                    {bulkRecordPayment.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : null}
-                    Marcar como pagos ({selectedPendingIds.length})
-                  </Button>
-                </div>
-                {bulkError && <p className="mt-3 text-sm text-danger" role="alert">{bulkError}</p>}
-              </CardContent>
-            </Card>
+          {!editMode && showBulk && (
+            <div className="mt-4 rounded-lg border border-border/70 bg-tertiary/20 p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-text-primary">Atualizar vários pagamentos</p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedPendingIds(pendingStatuses.map(status => status.member.id))}
+                >
+                  Selecionar pendentes
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[180px_180px_auto] sm:items-end">
+                <Input
+                  label="Valor (R$)"
+                  inputMode="decimal"
+                  value={bulkAmount}
+                  onChange={event => setBulkAmount(event.target.value)}
+                />
+                <DatePicker label="Data" value={bulkDate} onChange={event => setBulkDate(event.target.value)} />
+                <Button type="button" variant="success" onClick={handleBulkPay} disabled={bulkRecordPayment.isPending}>
+                  {bulkRecordPayment.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Marcar pagos ({selectedPendingIds.length})
+                </Button>
+              </div>
+              {bulkError && <p className="mt-3 text-sm text-danger" role="alert">{bulkError}</p>}
+            </div>
           )}
 
+
+
+          {/* Lista de integrantes */}
           {!editMode && (
-            <Card>
-              <CardContent className="pt-6">
-                {statusLoading ? (
+            <div className="mt-4">
+              {statusLoading ? (
                 <p className="py-8 text-center text-text-muted">Carregando...</p>
               ) : (
                 <ScrollArea className="h-[520px]">
@@ -437,7 +417,7 @@ export function Members() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {visiblePaymentStatuses.length === 0 ? (
+                      {filteredPaymentStatuses.length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={6} className="py-8 text-center text-text-muted">
                             {activeFilterCount > 0
@@ -446,7 +426,7 @@ export function Members() {
                           </TableCell>
                         </TableRow>
                       ) : (
-                        visiblePaymentStatuses.map(status => (
+                        filteredPaymentStatuses.map(status => (
                           <TableRow key={status.member.id}>
                             <TableCell>
                               <Checkbox
@@ -505,14 +485,12 @@ export function Members() {
                   </Table>
                 </ScrollArea>
               )}
-              </CardContent>
-            </Card>
+            </div>
           )}
 
           {editMode && (
-            <Card>
-              <CardContent className="space-y-3">
-              <p className="text-xs text-text-muted">
+            <div className="mt-4">
+              <p className="text-xs text-text-muted mb-2">
                 Arraste pelo ícone <GripVertical className="inline h-3.5 w-3.5 align-text-bottom" /> para mudar a antiguidade. Com o ícone focado, use ↑ e ↓.
               </p>
               {orderError && <p className="text-sm text-danger" role="alert">{orderError}</p>}
@@ -586,11 +564,10 @@ export function Members() {
                   </Table>
                 </ScrollArea>
               )}
-              </CardContent>
-            </Card>
+            </div>
           )}
-        </TabsContent>
-      </Tabs>
+        </CardContent>
+      </Card>
 
       <Modal open={showForm} onOpenChange={setShowForm} title={editingMember ? 'Editar integrante' : 'Novo integrante'} size="lg">
         <MemberForm
@@ -665,10 +642,8 @@ function ManualPaymentForm({ member, monthYear, expectedAmountCents, onCancel }:
   onCancel: () => void;
 }) {
   const recordPayment = useRecordMemberPayment();
-  const uploadAttachment = useUploadAttachment();
   const [amount, setAmount] = useState(amountInput(expectedAmountCents));
   const [date, setDate] = useState(formatDateBR(new Date().toISOString().slice(0, 10)));
-  const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
 
   const handleConfirm = async () => {
@@ -680,28 +655,20 @@ function ManualPaymentForm({ member, monthYear, expectedAmountCents, onCancel }:
     }
     setError('');
     try {
-      const paymentId = await recordPayment.mutateAsync({
+      await recordPayment.mutateAsync({
         memberId: member.id,
         monthYear,
         amount: amountCents,
         date: parseDateBR(date),
         recordedById: CURRENT_USER.id,
       });
-      if (file && paymentId) {
-        await uploadAttachment.mutateAsync({
-          file,
-          entityType: 'MEMBER_PAYMENT',
-          entityId: paymentId,
-          uploadedById: CURRENT_USER.id,
-        });
-      }
       onCancel();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível registrar o pagamento');
     }
   };
 
-  const saving = recordPayment.isPending || uploadAttachment.isPending;
+  const saving = recordPayment.isPending;
 
   return (
     <div className="space-y-4">
@@ -712,7 +679,7 @@ function ManualPaymentForm({ member, monthYear, expectedAmountCents, onCancel }:
       </div>
       <Input label="Valor pago (R$) *" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} />
       <DatePicker label="Data do pagamento *" value={date} onChange={event => setDate(event.target.value)} />
-      <ReceiptField compact label="Comprovante (opcional)" file={file} onFileChange={setFile} />
+
       {error && <p className="text-sm text-danger">{error}</p>}
       <div className="flex flex-wrap justify-end gap-3 border-t border-border/70 pt-4">
         <Button variant="outline" onClick={onCancel}>Cancelar</Button>

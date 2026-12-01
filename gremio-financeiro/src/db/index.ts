@@ -424,7 +424,20 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
 // ===== SEED DATA =====
 export async function seedDatabase() {
   const userCount = await db.users.count();
-  if (userCount > 0) return; // Já seedado
+  if (userCount > 0) {
+    // Migração leve: contas antigas sem initialBalance.
+    const accounts = await db.accounts.toArray();
+    const legacy = accounts.filter(a => (a as any).initialBalance === undefined);
+    if (legacy.length) {
+      await db.accounts.bulkPut(legacy.map(a => ({
+        ...a,
+        initialBalance: 0, // sistema antigo calculava saldo só pelas movimentações
+        updatedAt: new Date().toISOString(),
+      })));
+      await updateAllAccountBalances();
+    }
+    return;
+  }
 
   const now = new Date().toISOString();
 
@@ -442,9 +455,9 @@ export async function seedDatabase() {
 
   // Contas iniciais
   await db.accounts.bulkAdd([
-    { id: 'acc-cash', name: 'Caixa Físico', type: 'CASH', balance: 0, isActive: true, description: 'Dinheiro em espécie na tesouraria', createdAt: now, updatedAt: now },
-    { id: 'acc-bank', name: 'Conta Bancária', type: 'BANK', balance: 0, isActive: true, description: 'Conta corrente do grêmio', createdAt: now, updatedAt: now },
-    { id: 'acc-pix', name: 'PIX', type: 'PIX', balance: 0, isActive: true, description: 'Chave PIX do grêmio', createdAt: now, updatedAt: now },
+    { id: 'acc-cash', name: 'Caixa Físico', type: 'CASH', initialBalance: 0, balance: 0, isActive: true, description: 'Dinheiro em espécie na tesouraria', createdAt: now, updatedAt: now },
+    { id: 'acc-bank', name: 'Conta Bancária', type: 'BANK', initialBalance: 0, balance: 0, isActive: true, description: 'Conta corrente do grêmio (valor inicial)', createdAt: now, updatedAt: now },
+    { id: 'acc-pix', name: 'PIX', type: 'PIX', initialBalance: 0, balance: 0, isActive: true, description: 'Chave PIX do grêmio', createdAt: now, updatedAt: now },
   ]);
 
   // Categorias de Entrada
@@ -517,12 +530,14 @@ export async function recalculateAccountBalance(accountId: string): Promise<numb
     db.transfers.where('fromAccountId').equals(accountId).toArray(),
   ]);
 
+  const account = await db.accounts.get(accountId);
+  const initialBalance = account?.initialBalance ?? 0;
   const income = entries.reduce((sum, e) => sum + e.amount, 0);
   const expense = expenses.reduce((sum, e) => sum + e.amount, 0);
   const transferIn = transfersIn.reduce((sum, t) => sum + t.amount, 0);
   const transferOut = transfersOut.reduce((sum, t) => sum + t.amount, 0);
 
-  return income - expense + transferIn - transferOut;
+  return initialBalance + income - expense + transferIn - transferOut;
 }
 
 export async function updateAccountBalance(accountId: string): Promise<void> {

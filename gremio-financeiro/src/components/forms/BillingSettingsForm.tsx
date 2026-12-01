@@ -365,7 +365,7 @@ export function BillingSettingsForm() {
               <Save className="w-4 h-4 mr-2" /> {saving ? 'Salvando...' : 'Salvar configuração'}
             </Button>
             <Button variant="outline" onClick={handleSend} disabled={sending}>
-              <Send className="w-4 h-4 mr-2" /> {sending ? 'Enviando...' : 'Enviar cobranças do mês'}
+              <Send className="w-4 h-4 mr-2" /> {sending ? 'Enviando...' : 'Gerar e enviar cobranças do mês'}
             </Button>
           </div>
           {message && <p className="flex items-center gap-2 text-sm text-text-secondary"><AlertCircle className="w-4 h-4" /> {message}</p>}

@@ -79,7 +79,7 @@ export function MemberForm({ initialData, onSuccess, onCancel }: MemberFormProps
   const handleSubmitForm = async (data: MemberFormData) => {
     setSaveError('');
     if (!isAllowedMilitaryRank(data.rank) && data.rank !== initialData?.rank) {
-      setSaveError('Escolha um dos postos permitidos: Soldado Recruta, Soldado Engajado ou Cabo.');
+      setSaveError('Escolha um dos postos permitidos: Soldado Recruta, Soldado ou Cabo.');
       return;
     }
     const memberData = {
@@ -127,7 +127,7 @@ export function MemberForm({ initialData, onSuccess, onCancel }: MemberFormProps
             />
           </div>
           <p className="-mt-2 text-xs text-text-muted">
-            Postos permitidos: Soldado Recruta, Soldado Engajado e Cabo. Cadastros antigos com outro posto podem ser mantidos ou convertidos. A antiguidade é definida arrastando os integrantes na lista do efetivo.
+            Postos permitidos: Soldado Recruta, Soldado e Cabo. Cadastros antigos com outro posto podem ser mantidos ou convertidos. A antiguidade é definida arrastando os integrantes na lista do efetivo.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
