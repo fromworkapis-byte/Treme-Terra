@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { Calendar, Download, FileText, BarChart2, Users, Printer } from 'lucide-react';
 import { Button, Input, Select, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Tabs, TabsList, TabsTrigger, TabsContent, DatePicker, Badge } from '../components/ui';
 import { PageHeader } from '../components/layout';
-import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useMembers, useMemberPaymentStatus } from '../hooks/useFinancialData';
-import { formatBRL, formatDateBR, getCurrentMonthYear } from '../db';
+import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useMembers, useMemberPaymentStatus, useMemberPayments } from '../hooks/useFinancialData';
+import { formatBRL, formatDateBR, formatMonthYear, getCurrentMonthYear } from '../db';
 import { downloadCsv } from '../lib/export';
 import type { Entry, Expense, Transfer, Account, Category, Member } from '../types';
 import { militaryRankLabel } from '../types';
@@ -28,7 +28,7 @@ export function Reports() {
     type: 'all',
     responsibleId: '',
   });
-  const [reportType, setReportType] = useState<'general' | 'accountability' | 'members'>('general');
+  const [reportType, setReportType] = useState<'general' | 'accountability' | 'members' | 'history'>('general');
   const [generatedReport, setGeneratedReport] = useState<any>(null);
 
   const { data: entries } = useEntries({
@@ -48,7 +48,9 @@ export function Reports() {
   const { data: accounts } = useAccounts();
   const { data: categories } = useCategories();
   const { data: members } = useMembers({ status: 'ACTIVE' });
+  const { data: allMembers } = useMembers();
   const { data: paymentStatus } = useMemberPaymentStatus(getCurrentMonthYear());
+  const { data: allPayments } = useMemberPayments();
 
   const activeAccounts = accounts?.filter(a => a.isActive) || [];
   const allCategories = categories || [];
@@ -112,7 +114,7 @@ export function Reports() {
 
   const toCurrency = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 
-  const handleExportCsv = (kind: 'general' | 'accountability' | 'members') => {
+  const handleExportCsv = (kind: 'general' | 'accountability' | 'members' | 'history') => {
     const filename = `relatorio-${kind}-${new Date().toISOString().slice(0, 10)}.csv`;
 
     if (kind === 'general') {
@@ -139,6 +141,34 @@ export function Reports() {
       return;
     }
 
+    if (kind === 'history') {
+      const months = Array.from(new Set<string>((allPayments || []).map(p => p.referenceMonth).filter(Boolean)));
+      months.push(getCurrentMonthYear());
+      const sortedMonths = Array.from(new Set(months)).sort((a, b) => b.localeCompare(a));
+      const paymentMap = new Map<string, { amount: number; date?: string }>();
+      for (const p of allPayments || []) {
+        const key = `${p.referenceMonth}::${p.memberId}`;
+        const prev = paymentMap.get(key);
+        paymentMap.set(key, { amount: (prev?.amount || 0) + (p.amount || 0), date: prev?.date || p.date });
+      }
+      const rows: string[][] = [];
+      for (const month of sortedMonths) {
+        for (const member of allMembers || []) {
+          const p = paymentMap.get(`${month}::${member.id}`);
+          rows.push([
+            formatMonthYear(month),
+            militaryRankLabel(member.rank),
+            member.name,
+            toCurrency(p?.amount || 0),
+            p ? 'Pago' : 'Pendente',
+            p?.date ? formatDateBR(p.date) : '',
+          ]);
+        }
+      }
+      downloadCsv(filename, [['Mês', 'Posto/Grad', 'Nome', 'Valor pago (R$)', 'Status', 'Data do pagamento'], ...rows]);
+      return;
+    }
+
     if (kind === 'accountability') {
       const movements = [
         ...(entries || []).map(item => ({ ...item, type: 'Entrada', categoryName: item.category?.name || '', accountName: item.account?.name || '' })),
@@ -147,7 +177,14 @@ export function Reports() {
       ].sort((a, b) => a.date.localeCompare(b.date));
       downloadCsv(filename, [
         ['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor (R$)', 'Conta'],
-        ...movements.map(item => [item.date, item.description, item.categoryName, item.type, toCurrency(item.amount), item.accountName]),
+        ...movements.map(item => [
+          item.date,
+          'description' in item ? item.description : (item.notes || 'Transferência entre contas'),
+          item.categoryName,
+          item.type,
+          toCurrency(item.amount),
+          item.accountName,
+        ]),
       ]);
       return;
     }
@@ -236,11 +273,12 @@ export function Reports() {
       </Card>
 
       {/* Report Type Tabs */}
-      <Tabs value={reportType} onValueChange={setReportType} className="w-full">
-        <TabsList className="grid w-full grid-cols-3">
+      <Tabs value={reportType} onValueChange={(v) => setReportType(v as any)} className="w-full">
+        <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
           <TabsTrigger value="general">Relatório Geral</TabsTrigger>
           <TabsTrigger value="accountability">Prestação de Contas</TabsTrigger>
           <TabsTrigger value="members">Contribuições</TabsTrigger>
+          <TabsTrigger value="history">Histórico mensal</TabsTrigger>
         </TabsList>
 
         <TabsContent value="general">
@@ -273,6 +311,15 @@ export function Reports() {
             paymentStatus={paymentStatus || []}
             members={members || []}
             onExportCsv={() => handleExportCsv('members')}
+            onPrint={handlePrint}
+          />
+        </TabsContent>
+
+        <TabsContent value="history">
+          <PaymentHistoryView
+            payments={allPayments || []}
+            members={allMembers || members || []}
+            onExportCsv={() => handleExportCsv('history')}
             onPrint={handlePrint}
           />
         </TabsContent>
@@ -450,6 +497,91 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
           <p className="text-sm text-gray-600">Data: ___/___/_____</p>
         </div>
       </div>
+    </div>
+  );
+}
+
+function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
+  const byMember = React.useMemo(() => new Map((members || []).map((m: any) => [m.id, m])), [members]);
+
+  const months = React.useMemo(() => {
+    const set = new Set<string>((payments || []).map((p: any) => p.referenceMonth).filter(Boolean));
+    set.add(getCurrentMonthYear());
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [payments]);
+
+  const rows = React.useMemo(() => {
+    const paymentMap = new Map<string, any>();
+    for (const p of payments || []) {
+      const key = `${p.referenceMonth}::${p.memberId}`;
+      const prev = paymentMap.get(key);
+      if (!prev) paymentMap.set(key, { ...p, amount: p.amount || 0 });
+      else paymentMap.set(key, { ...prev, amount: (prev.amount || 0) + (p.amount || 0), date: prev.date || p.date });
+    }
+
+    const result: any[] = [];
+    for (const month of months) {
+      for (const member of members || []) {
+        const key = `${month}::${member.id}`;
+        const payment = paymentMap.get(key);
+        result.push({
+          key,
+          month,
+          member,
+          amount: payment?.amount ?? 0,
+          paid: Boolean(payment),
+          date: payment?.date || '',
+        });
+      }
+    }
+    return result;
+  }, [months, members, payments]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
+        <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Histórico de pagamentos por mês e integrante</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ScrollArea className="h-[520px]">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Mês</TableHead>
+                  <TableHead>Post/Grad</TableHead>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>Valor pago</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Data do pagamento</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.length === 0 ? (
+                  <TableRow><TableCell colSpan={6} className="py-8 text-center text-text-muted">Nenhum integrante/mês para exibir.</TableCell></TableRow>
+                ) : rows.map((row: any) => (
+                  <TableRow key={row.key}>
+                    <TableCell>{formatMonthYear(row.month)}</TableCell>
+                    <TableCell><Badge variant="info">{militaryRankLabel(row.member?.rank || '')}</Badge></TableCell>
+                    <TableCell className="font-medium">{row.member?.name || 'Integrante removido'}</TableCell>
+                    <TableCell className={row.paid ? 'font-mono font-medium text-text-primary' : 'font-mono text-text-muted'}>
+                      {formatBRL(row.amount)}
+                    </TableCell>
+                    <TableCell>
+                      {row.paid ? <Badge variant="success">Pago</Badge> : <Badge variant="danger">Pendente</Badge>}
+                    </TableCell>
+                    <TableCell className="text-text-secondary">{row.date ? formatDateBR(row.date) : '-'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollArea>
+        </CardContent>
+      </Card>
     </div>
   );
 }
