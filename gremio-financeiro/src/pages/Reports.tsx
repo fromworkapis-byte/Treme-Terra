@@ -511,6 +511,11 @@ function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
     return map;
   }, [payments]);
 
+  const shortMonth = (monthYear: string) => {
+    const [year, month] = monthYear.split('-');
+    return `${month}/${year.slice(2)}`;
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex gap-2">
@@ -522,14 +527,14 @@ function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
           <CardTitle>Pagamentos por mês e integrante</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-auto max-h-[560px] rounded-lg border border-surface-border">
-            <Table className="min-w-max">
+          <div className="overflow-y-auto max-h-[560px] rounded-lg border border-surface-border">
+            <Table className="w-full table-fixed text-xs">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="sticky left-0 z-10 bg-surface-1 min-w-[220px]">Integrante</TableHead>
+                  <TableHead className="sticky left-0 z-10 bg-surface-1 w-[170px] px-2 py-2">Integrante</TableHead>
                   {months.map((month) => (
-                    <TableHead key={month} className="text-center whitespace-nowrap min-w-[110px]">
-                      {formatMonthYear(month)}
+                    <TableHead key={month} className="text-center px-1 py-2 whitespace-nowrap">
+                      {shortMonth(month)}
                     </TableHead>
                   ))}
                 </TableRow>
@@ -543,16 +548,16 @@ function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
                   </TableRow>
                 ) : (members || []).map((member: any) => (
                   <TableRow key={member.id}>
-                    <TableCell className="sticky left-0 z-10 bg-surface-1 font-medium">
-                      <div className="flex flex-col">
-                        <span>{member.name}</span>
-                        <span className="text-xs text-text-muted">{militaryRankLabel(member.rank)}</span>
+                    <TableCell className="sticky left-0 z-10 bg-surface-1 px-2 py-2">
+                      <div className="flex flex-col leading-tight">
+                        <span className="font-medium truncate" title={member.name}>{member.name}</span>
+                        <span className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</span>
                       </div>
                     </TableCell>
                     {months.map((month) => {
                       const amount = paymentMap.get(`${month}::${member.id}`);
                       return (
-                        <TableCell key={`${member.id}-${month}`} className="text-center font-mono text-sm">
+                        <TableCell key={`${member.id}-${month}`} className="text-center px-1 py-2 font-mono whitespace-nowrap">
                           {amount ? (
                             <span className="text-success font-medium">{formatBRL(amount)}</span>
                           ) : (
