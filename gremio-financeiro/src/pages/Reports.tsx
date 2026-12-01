@@ -142,9 +142,9 @@ export function Reports() {
     }
 
     if (kind === 'history') {
-      const months = Array.from(new Set<string>((allPayments || []).map(p => p.referenceMonth).filter(Boolean)));
-      months.push(getCurrentMonthYear());
-      const sortedMonths = Array.from(new Set(months)).sort((a, b) => a.localeCompare(b));
+      const monthsSet = new Set<string>((allPayments || []).map(p => p.referenceMonth).filter(Boolean));
+      for (let m = 1; m <= 12; m++) monthsSet.add(`2026-${String(m).padStart(2, '0')}`);
+      const sortedMonths = Array.from(monthsSet).sort((a, b) => a.localeCompare(b));
       const paymentMap = new Map<string, number>();
       for (const p of allPayments || []) {
         const key = `${p.referenceMonth}::${p.memberId}`;
@@ -498,7 +498,7 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
 function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
   const months = React.useMemo(() => {
     const set = new Set<string>((payments || []).map((p: any) => p.referenceMonth).filter(Boolean));
-    set.add(getCurrentMonthYear());
+    for (let m = 1; m <= 12; m++) set.add(`2026-${String(m).padStart(2, '0')}`);
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [payments]);
 
