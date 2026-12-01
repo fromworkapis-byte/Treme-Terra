@@ -59,6 +59,8 @@ export function Members() {
   const [search, setSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<'ACTIVE' | 'INACTIVE' | ''>('');
   const [selectedRank, setSelectedRank] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
+  const [showBulk, setShowBulk] = useState(false);
 
   const [showForm, setShowForm] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -121,6 +123,17 @@ export function Members() {
     }
     return options;
   }, [members]);
+
+  const drag = useMemberDragReorder({
+    members: members || [],
+    visibleMembers: filteredMembers,
+    onReorder: orderedIds => {
+      setOrderError('');
+      reorderMembers.mutate(orderedIds, {
+        onError: () => setOrderError('Não foi possível salvar a nova ordem de antiguidade.'),
+      });
+    },
+  });
 
   const visibleMemberIds = React.useMemo(() => new Set(filteredMembers.map(member => member.id)), [filteredMembers]);
   const visiblePaymentStatuses = React.useMemo(
