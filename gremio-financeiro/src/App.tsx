@@ -54,7 +54,14 @@ function AppRoutes() {
       } catch (error) {
         databaseInitialization = undefined;
         if (active) {
-          setInitializationError(error instanceof Error ? error.message : 'Erro inesperado ao conectar ao banco.');
+          console.error('Erro ao inicializar banco:', error);
+          const message =
+            error instanceof Error
+              ? error.message
+              : error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string'
+                ? (error as { message: string }).message
+                : 'Erro inesperado ao conectar ao banco.';
+          setInitializationError(message);
         }
       }
     };

@@ -224,7 +224,13 @@ async function drainPendingChanges(db: GremioDatabase): Promise<void> {
     }
     setStatus({ state: 'connected', message: 'Banco compartilhado conectado.' });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Erro inesperado ao sincronizar.';
+    console.error('Erro de sincronização Supabase:', error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : 'Erro inesperado ao sincronizar.';
     setStatus({ state: 'error', message: `Falha ao sincronizar: ${message}` });
     drainTimer = window.setTimeout(() => void drainPendingChanges(db), 5000);
   } finally {
@@ -330,7 +336,13 @@ function startRealtime(db: GremioDatabase): Promise<void> {
           });
           publishDataChanged();
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'Erro ao atualizar dados locais.';
+          console.error('Erro realtime Supabase:', error);
+          const message =
+            error instanceof Error
+              ? error.message
+              : error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string'
+                ? (error as { message: string }).message
+                : 'Erro ao atualizar dados locais.';
           setStatus({ state: 'error', message: `Falha ao receber atualização: ${message}` });
         }
       },
