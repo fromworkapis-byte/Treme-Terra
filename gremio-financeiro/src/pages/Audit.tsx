@@ -5,6 +5,7 @@ import { Search, Filter, Download, Eye, AlertCircle, Clock, User as UserIcon, Tr
 import { Button, Input, Select, Badge, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, DatePicker } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import { db } from '../db';
+import { subscribeCloudDataChanges } from '../db/cloudSync';
 import { formatBRL, formatDateBR } from '../db';
 import type { AuditLog, User } from '../types';
 
@@ -71,12 +72,7 @@ export function Audit() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  React.useEffect(() => {
-    loadLogs();
-    loadUsers();
-  }, []);
-
-  const loadLogs = async () => {
+  const loadLogs = React.useCallback(async () => {
     setIsLoading(true);
     try {
       let query = db.auditLogs.orderBy('createdAt').reverse();
@@ -109,12 +105,20 @@ export function Audit() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [dateRange.start, dateRange.end, selectedAction, selectedEntity, search]);
 
-  const loadUsers = async () => {
+  const loadUsers = React.useCallback(async () => {
     const userList = await db.users.toArray();
     setUsers(userList);
-  };
+  }, []);
+
+  React.useEffect(() => {
+    void Promise.resolve().then(loadUsers);
+    return subscribeCloudDataChanges(() => {
+      void Promise.resolve().then(loadLogs);
+      void Promise.resolve().then(loadUsers);
+    });
+  }, [loadLogs, loadUsers]);
 
   const exportCsv = () => {
     const rows = [
@@ -138,8 +142,8 @@ export function Audit() {
   };
 
   React.useEffect(() => {
-    loadLogs();
-  }, [selectedAction, selectedEntity, dateRange.start, dateRange.end, search]);
+    void Promise.resolve().then(loadLogs);
+  }, [loadLogs]);
 
   const getUserName = (userId: string) => {
     return users.find(u => u.id === userId)?.name || userId;
