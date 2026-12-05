@@ -545,7 +545,7 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * ou pela única conta ativa).
  */
 async function applyBalanceRepair2026_12(): Promise<void> {
-  const flag = await db.settings.get('balanceRepair2026_12_v2');
+  const flag = await db.settings.get('balanceRepair2026_12_v3');
   if ((flag?.value as { done?: boolean } | undefined)?.done) return;
 
   const accounts = await db.accounts.toArray();
@@ -556,7 +556,7 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   if (!nubankPix) {
     await db.settings.put({
-      key: 'balanceRepair2026_12_v2',
+      key: 'balanceRepair2026_12_v3',
       value: { done: true, skipped: true },
       description: 'Ajuste de saldo inicial (dez/2026)',
       updatedAt: new Date().toISOString(),
@@ -584,13 +584,16 @@ async function applyBalanceRepair2026_12(): Promise<void> {
       updatedAt: now,
     });
 
-    // Desativa conta bancária duplicada vazia para não somar no total.
+    // Mantém a conta bancária visível, mas sem valor duplicado.
     const accBank = await db.accounts.get('acc-bank');
     if (accBank) {
       const hasMovements = await hasAccountMovements('acc-bank');
-      if (!hasMovements) {
-        await db.accounts.update('acc-bank', { isActive: false, initialBalance: 0, balance: 0, updatedAt: now });
-      }
+      await db.accounts.update('acc-bank', {
+        isActive: true,
+        initialBalance: hasMovements ? (accBank.initialBalance ?? 0) : 0,
+        balance: hasMovements ? (accBank.balance ?? 0) : 0,
+        updatedAt: now,
+      });
     }
 
     // Mensalidades de novembro já estão dentro do saldo inicial informado.
@@ -606,7 +609,7 @@ async function applyBalanceRepair2026_12(): Promise<void> {
     }
 
     await db.settings.put({
-      key: 'balanceRepair2026_12_v2',
+      key: 'balanceRepair2026_12_v3',
       value: { done: true },
       description: 'Ajuste de saldo inicial (dez/2026)',
       updatedAt: now,
