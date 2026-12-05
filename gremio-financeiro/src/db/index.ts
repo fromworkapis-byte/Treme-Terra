@@ -265,6 +265,7 @@ registerCloudSyncHooks(db);
 export async function initializeLocalDatabase(): Promise<void> {
   await seedDatabase();
   await migrateMemberPaymentEntries();
+  await applyBalanceRepair2026_12();
   await repairOrphanedMovements();
 }
 
@@ -543,6 +544,81 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * em lugar nenhum. Reatribui para a conta correta (pela configuração de cobrança
  * ou pela única conta ativa).
  */
+async function applyBalanceRepair2026_12(): Promise<void> {
+  const flag = await db.settings.get('balanceRepair2026_12_v1');
+  if ((flag?.value as { done?: boolean } | undefined)?.done) return;
+
+  const accounts = await db.accounts.toArray();
+  const nubankPix = accounts.find(account => account.id === '996f0fe0-503d-4afa-9dbf-762e133d100f');
+  if (!nubankPix) {
+    // Not this database; nothing to repair.
+    await db.settings.put({
+      key: 'balanceRepair2026_12_v1',
+      value: { done: true, skipped: true },
+      description: 'Ajuste de saldo inicial (dez/2026)',
+      updatedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const entries = await db.entries.toArray();
+  const orphanNovEntries = entries.filter(
+    entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'),
+  );
+  const orphanDecEntries = entries.filter(
+    entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'),
+  );
+  const orphanOtherEntries = entries.filter(
+    entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'),
+  );
+
+  await db.transaction('rw', db.accounts, db.entries, db.memberPayments, db.settings, async () => {
+    // Saldo inicial real antes das mensalidades de dezembro (novembro já está incluído nele).
+    await db.accounts.update(nubankPix.id, { initialBalance: 5215, updatedAt: now });
+
+    // Desativa a conta bancária duplicada vazia para não somar no total.
+    const accBank = await db.accounts.get('acc-bank');
+    if (accBank) {
+      const hasMovements = await hasAccountMovements('acc-bank');
+      if (!hasMovements) {
+        await db.accounts.update('acc-bank', { isActive: false, initialBalance: 0, balance: 0, updatedAt: now });
+      }
+    }
+
+    // Mensalidades de novembro já estão dentro do saldo inicial informado.
+    for (const entry of orphanNovEntries) {
+      await db.entries.delete(entry.id);
+      const payment = await db.memberPayments.filter(p => p.entryId === entry.id).first();
+      if (payment) await db.memberPayments.update(payment.id, { entryId: undefined, updatedAt: now });
+    }
+
+    // Mensalidades de dezembro (e outras) presas na conta PIX antiga vão para a conta real.
+    for (const entry of [...orphanDecEntries, ...orphanOtherEntries]) {
+      await db.entries.update(entry.id, { accountId: nubankPix.id, updatedAt: now });
+    }
+
+    await db.settings.put({
+      key: 'balanceRepair2026_12_v1',
+      value: { done: true },
+      description: 'Ajuste de saldo inicial (dez/2026)',
+      updatedAt: now,
+    });
+  });
+
+  await updateAllAccountBalances();
+}
+
+async function hasAccountMovements(accountId: string): Promise<boolean> {
+  const [entry, expense, transferOut, transferIn] = await Promise.all([
+    db.entries.where('accountId').equals(accountId).first(),
+    db.expenses.where('accountId').equals(accountId).first(),
+    db.transfers.where('fromAccountId').equals(accountId).first(),
+    db.transfers.where('toAccountId').equals(accountId).first(),
+  ]);
+  return Boolean(entry || expense || transferOut || transferIn);
+}
+
 export async function repairOrphanedMovements(): Promise<number> {
   const [accounts, entries, expenses, transfers] = await Promise.all([
     db.accounts.toArray(),
