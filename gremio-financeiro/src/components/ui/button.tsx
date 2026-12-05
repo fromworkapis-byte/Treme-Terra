@@ -13,7 +13,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'default', size = 'md', asChild = false, loading = false, disabled, children, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button';
-    const baseStyles = 'inline-flex items-center justify-center font-medium rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-primary disabled:opacity-50 disabled:cursor-not-allowed';
+    const baseStyles = 'inline-flex touch-manipulation items-center justify-center font-medium rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-primary disabled:opacity-50 disabled:cursor-not-allowed';
     
     const variants = {
       default: 'bg-tertiary text-primary hover:bg-border-hover focus:ring-tertiary',
@@ -25,10 +25,10 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     };
     
     const sizes = {
-      sm: 'px-3 py-1.5 text-sm gap-1.5',
-      md: 'px-4 py-2 text-sm gap-2',
-      lg: 'px-6 py-3 text-base gap-2',
-      icon: 'p-2',
+      sm: 'px-3 py-2 text-sm gap-1.5 sm:py-1.5',
+      md: 'px-4 py-2.5 text-sm gap-2 sm:py-2',
+      lg: 'px-5 py-3 text-base gap-2 sm:px-6',
+      icon: 'p-2.5 sm:p-2',
     };
 
     return (

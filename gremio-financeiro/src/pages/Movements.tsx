@@ -168,7 +168,7 @@ export function Movements() {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
+        <TabsList className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4">
           <TabsTrigger value="all">Todas</TabsTrigger>
           <TabsTrigger value="entry">Entradas</TabsTrigger>
           <TabsTrigger value="expense">Despesas</TabsTrigger>
@@ -248,7 +248,7 @@ function MovementTable({ movements, onEditTransfer, onDeleteTransfer }: Movement
                 <TableHead>Valor</TableHead>
                 <TableHead>Conta</TableHead>
                 <TableHead>Tipo</TableHead>
-                <TableHead className="w-24">Ações</TableHead>
+                <TableHead className="sticky right-0 z-10 w-24 bg-secondary text-right shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -279,8 +279,8 @@ function MovementTable({ movements, onEditTransfer, onDeleteTransfer }: Movement
                     </TableCell>
                     <TableCell className="text-text-secondary">{m.accountName || '-'}</TableCell>
                     <TableCell>{getTypeBadge(m.type)}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
+                    <TableCell className="sticky right-0 z-10 bg-secondary shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">
+                      <div className="flex items-center justify-end gap-1">
                         {m.type === 'transfer' && (
                           <>
                             <Button variant="ghost" size="icon" onClick={() => onEditTransfer(m as Transfer)} aria-label="Editar">

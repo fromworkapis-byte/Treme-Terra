@@ -12,8 +12,10 @@ export function MainLayout() {
       <div className="flex-1 flex flex-col min-w-0 lg:ml-0">
         <Header onMenuClick={() => setMobileOpen(true)} />
         <main className="flex-1 overflow-y-auto bg-primary">
-          <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
-            <Outlet />
+          <div className="mx-auto w-full max-w-[1600px] px-3 py-5 sm:px-6 sm:py-6 lg:px-8">
+            <React.Suspense fallback={<p className="py-10 text-center text-sm text-text-muted">Carregando...</p>}>
+              <Outlet />
+            </React.Suspense>
           </div>
         </main>
       </div>

@@ -426,7 +426,7 @@ export function Members() {
                         <TableHead>Nome</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead>Valor / Data</TableHead>
-                        <TableHead className="text-right">Ações</TableHead>
+                        <TableHead className="sticky right-0 z-10 bg-secondary text-right shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">Ações</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -462,7 +462,7 @@ export function Members() {
                                 </span>
                               ) : '—'}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="sticky right-0 z-10 bg-secondary shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">
                               <div className="flex flex-wrap justify-end gap-1">
                                 <Button variant="ghost" size="icon" onClick={() => handleShowQr(status.member)} aria-label="Ver QR PIX" title="Ver QR PIX">
                                   <QrCode className="h-4 w-4" />
@@ -478,13 +478,21 @@ export function Members() {
                                     <Paperclip className="h-4 w-4 text-info" />
                                   </Button>
                                 )}
-                                <Button variant="outline" size="sm" onClick={() => setReceiptMemberId(status.member.id)}>
-                                  <Camera className="mr-1 h-4 w-4" />
-                                  {status.hasReceipt ? 'Editar comprovante' : 'Comprovante'}
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="px-2 sm:px-3"
+                                  onClick={() => setReceiptMemberId(status.member.id)}
+                                  aria-label={status.hasReceipt ? 'Editar comprovante' : 'Anexar comprovante'}
+                                  title={status.hasReceipt ? 'Editar comprovante' : 'Anexar comprovante'}
+                                >
+                                  <Camera className="h-4 w-4 sm:mr-1" />
+                                  <span className="hidden sm:inline">{status.hasReceipt ? 'Editar comprovante' : 'Comprovante'}</span>
                                 </Button>
                                 <Button
                                   variant={status.paid ? 'outline' : 'success'}
                                   size="sm"
+                                  className="px-2 sm:px-3"
                                   onClick={() => status.paid ? handleUndoPayment(status.paymentId) : setManualMemberId(status.member.id)}
                                 >
                                   {status.paid ? 'Estornar' : 'Registrar'}
@@ -519,7 +527,7 @@ export function Members() {
                         <TableHead>Nome</TableHead>
                         <TableHead>WhatsApp</TableHead>
                         <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Ações</TableHead>
+                        <TableHead className="sticky right-0 z-10 bg-secondary text-right shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">Ações</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -560,7 +568,7 @@ export function Members() {
                             <TableCell>
                               {member.status === 'ACTIVE' ? <Badge variant="success">Ativo</Badge> : <Badge variant="gray">Inativo</Badge>}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="sticky right-0 z-10 bg-secondary shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">
                               <div className="flex justify-end gap-1">
                                 <Button variant="ghost" size="icon" onClick={() => { setEditingMember(member); setShowForm(true); }} aria-label="Editar">
                                   <Edit className="h-4 w-4" />

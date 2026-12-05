@@ -153,7 +153,7 @@ export function Settings() {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-3 md:grid-cols-6">
+        <TabsList className="grid w-full grid-cols-2 gap-1 md:grid-cols-6">
           <TabsTrigger value="general"><Globe className="w-4 h-4 mr-2" /> Geral</TabsTrigger>
           <TabsTrigger value="accounts"><Building className="w-4 h-4 mr-2" /> Contas</TabsTrigger>
           <TabsTrigger value="categories"><Palette className="w-4 h-4 mr-2" /> Categorias</TabsTrigger>

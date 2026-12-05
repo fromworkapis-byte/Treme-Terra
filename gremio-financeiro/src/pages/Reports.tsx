@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Calendar, Download, FileText, BarChart2, Users, Printer } from 'lucide-react';
 import { Button, Input, Select, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Tabs, TabsList, TabsTrigger, TabsContent, DatePicker, Badge } from '../components/ui';
 import { PageHeader } from '../components/layout';
+import { PaymentHistoryPanel, getPaymentHistoryMonths } from '../components/PaymentHistoryPanel';
 import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useMembers, useMemberPaymentStatus, useMemberPayments } from '../hooks/useFinancialData';
 import { formatBRL, formatDateBR, formatMonthYear, getCurrentMonthYear } from '../db';
 import { downloadCsv } from '../lib/export';
@@ -142,9 +143,7 @@ export function Reports() {
     }
 
     if (kind === 'history') {
-      const monthsSet = new Set<string>((allPayments || []).map(p => p.referenceMonth).filter(Boolean));
-      for (let m = 1; m <= 12; m++) monthsSet.add(`2026-${String(m).padStart(2, '0')}`);
-      const sortedMonths = Array.from(monthsSet).sort((a, b) => a.localeCompare(b));
+      const sortedMonths = getPaymentHistoryMonths(allPayments || []);
       const paymentMap = new Map<string, number>();
       for (const p of allPayments || []) {
         const key = `${p.referenceMonth}::${p.memberId}`;
@@ -335,7 +334,7 @@ function GeneralReportView({ report, onExportCsv, onPrint }: any) {
       </div>
 
       {/* Actions */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
         <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
       </div>
@@ -402,7 +401,7 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
   const totalMembers = paymentStatus.length;
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto p-8 bg-white text-black" style={{ fontFamily: 'Times New Roman, serif' }}>
+    <div className="mx-auto max-w-3xl space-y-6 bg-white p-4 text-black sm:p-8" style={{ fontFamily: 'Times New Roman, serif' }}>
       {/* Header */}
       <div className="text-center border-b-2 border-black pb-6">
         <h1 className="text-3xl font-bold uppercase">1ª Companhia de Fuzileiros - Treme Terra</h1>
@@ -412,7 +411,7 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-2 gap-4 mb-6">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="border border-gray-300 p-4">
           <h3 className="font-bold text-lg mb-2 border-b border-gray-300 pb-2">RESUMO FINANCEIRO</h3>
           <div className="space-y-1 text-sm">
@@ -434,7 +433,7 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
       </div>
 
       {/* Actions */}
-      <div className="flex gap-2 mb-6">
+      <div className="mb-6 flex flex-wrap gap-2">
         <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
         <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
       </div>
@@ -496,29 +495,9 @@ function AccountabilityReportView({ entries, expenses, transfers, accounts, memb
 }
 
 function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
-  const months = React.useMemo(() => {
-    const set = new Set<string>((payments || []).map((p: any) => p.referenceMonth).filter(Boolean));
-    for (let m = 1; m <= 12; m++) set.add(`2026-${String(m).padStart(2, '0')}`);
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [payments]);
-
-  const paymentMap = React.useMemo(() => {
-    const map = new Map<string, number>();
-    for (const p of payments || []) {
-      const key = `${p.referenceMonth}::${p.memberId}`;
-      map.set(key, (map.get(key) || 0) + (p.amount || 0));
-    }
-    return map;
-  }, [payments]);
-
-  const shortMonth = (monthYear: string) => {
-    const [year, month] = monthYear.split('-');
-    return `${month}/${year.slice(2)}`;
-  };
-
   return (
     <div className="space-y-6">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
         <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
       </div>
@@ -527,50 +506,7 @@ function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
           <CardTitle>Pagamentos por mês e integrante</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-y-auto max-h-[560px] rounded-lg border border-surface-border">
-            <Table className="w-full table-fixed text-xs">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="sticky left-0 z-10 bg-surface-1 w-[170px] px-2 py-2">Integrante</TableHead>
-                  {months.map((month) => (
-                    <TableHead key={month} className="text-center px-1 py-2 whitespace-nowrap">
-                      {shortMonth(month)}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(members || []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={1 + months.length} className="py-8 text-center text-text-muted">
-                      Nenhum integrante cadastrado.
-                    </TableCell>
-                  </TableRow>
-                ) : (members || []).map((member: any) => (
-                  <TableRow key={member.id}>
-                    <TableCell className="sticky left-0 z-10 bg-surface-1 px-2 py-2">
-                      <div className="flex flex-col leading-tight">
-                        <span className="font-medium truncate" title={member.name}>{member.name}</span>
-                        <span className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</span>
-                      </div>
-                    </TableCell>
-                    {months.map((month) => {
-                      const amount = paymentMap.get(`${month}::${member.id}`);
-                      return (
-                        <TableCell key={`${member.id}-${month}`} className="text-center px-1 py-2 font-mono whitespace-nowrap">
-                          {amount ? (
-                            <span className="text-success font-medium">{formatBRL(amount)}</span>
-                          ) : (
-                            <span className="text-text-muted">-</span>
-                          )}
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <PaymentHistoryPanel payments={payments || []} members={members || []} />
         </CardContent>
       </Card>
     </div>
@@ -580,7 +516,7 @@ function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
 function MembersReportView({ paymentStatus, members, onExportCsv, onPrint }: any) {
   return (
     <div className="space-y-6">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
         <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
       </div>

@@ -1,11 +1,10 @@
 ﻿// ===== MAIN APP =====
 import * as React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AlertCircle, Database, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { MainLayout } from './components/layout/MainLayout';
-import { Dashboard, Entries, Expenses, Movements, Accounts, Members, Reports, Audit, Settings } from './pages';
 import { initializeLocalDatabase, startSharedSync } from './db';
 import {
   getCloudSyncStatus,
@@ -14,6 +13,17 @@ import {
 } from './db/cloudSync';
 import { runMonthlyBilling } from './lib/billing';
 import { runFixedExpenses } from './lib/fixedExpenses';
+
+const Dashboard = React.lazy(() => import('./pages/Dashboard').then(module => ({ default: module.Dashboard })));
+const Entries = React.lazy(() => import('./pages/Entries').then(module => ({ default: module.Entries })));
+const Expenses = React.lazy(() => import('./pages/Expenses').then(module => ({ default: module.Expenses })));
+const Movements = React.lazy(() => import('./pages/Movements').then(module => ({ default: module.Movements })));
+const Accounts = React.lazy(() => import('./pages/Accounts').then(module => ({ default: module.Accounts })));
+const Members = React.lazy(() => import('./pages/Members').then(module => ({ default: module.Members })));
+const Reports = React.lazy(() => import('./pages/Reports').then(module => ({ default: module.Reports })));
+const Audit = React.lazy(() => import('./pages/Audit').then(module => ({ default: module.Audit })));
+const Settings = React.lazy(() => import('./pages/Settings').then(module => ({ default: module.Settings })));
+const PublicPanel = React.lazy(() => import('./pages/PublicPanel').then(module => ({ default: module.PublicPanel })));
 
 // Create QueryClient
 const queryClient = new QueryClient({
@@ -31,6 +41,8 @@ let databaseInitialization: Promise<void> | undefined;
 let cloudSyncStarted = false;
 
 function AppRoutes() {
+  const location = useLocation();
+  const isPublicPanel = location.pathname.startsWith('/painel');
   const [isReady, setIsReady] = React.useState(false);
   const [initializationError, setInitializationError] = React.useState('');
   const [retryCount, setRetryCount] = React.useState(0);
@@ -130,16 +142,18 @@ function AppRoutes() {
 
   return (
     <>
-      <div
-        className={`fixed bottom-4 right-4 z-50 max-w-md rounded-lg border bg-secondary p-3 text-sm shadow-soft-lg ${
-          cloudStatus.state === 'error' ? 'border-danger/40 text-danger-light' : 'border-border text-text-secondary'
-        }`}
-        role={cloudStatus.state === 'error' ? 'alert' : 'status'}
-        aria-live="polite"
-      >
-        {cloudStatus.state === 'error' ? 'Sincronização com problema: ' : ''}
-        {cloudStatus.message}
-      </div>
+      {!isPublicPanel && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border bg-secondary p-3 text-sm shadow-soft-lg sm:max-w-md ${
+            cloudStatus.state === 'error' ? 'border-danger/40 text-danger-light' : 'border-border text-text-secondary'
+          }`}
+          role={cloudStatus.state === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          {cloudStatus.state === 'error' ? 'Sincronização com problema: ' : ''}
+          {cloudStatus.message}
+        </div>
+      )}
       <Routes>
         <Route element={<MainLayout />}>
           <Route path="/dashboard" element={<Dashboard />} />
@@ -152,6 +166,14 @@ function AppRoutes() {
           <Route path="/audit" element={<Audit />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
+        <Route
+          path="/painel"
+          element={
+            <React.Suspense fallback={<div className="min-h-screen bg-primary px-4 py-12 text-center text-sm text-text-muted">Carregando painel...</div>}>
+              <PublicPanel />
+            </React.Suspense>
+          }
+        />
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>

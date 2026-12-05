@@ -6,7 +6,7 @@ interface TableProps extends React.TableHTMLAttributes<HTMLTableElement> {}
 
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
   ({ className, ...props }, ref) => (
-    <div className="overflow-x-auto">
+    <div className="w-full overflow-x-auto overscroll-x-contain">
       <table ref={ref} className={cn('w-full caption-bottom text-sm', className)} {...props} />
     </div>
   )
@@ -43,14 +43,14 @@ TableRow.displayName = 'TableRow';
 
 const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<HTMLTableCellElement>>(
   ({ className, ...props }, ref) => (
-    <th ref={ref} className={cn('h-12 whitespace-nowrap px-4 text-left align-middle text-[0.7rem] font-semibold uppercase tracking-wider text-text-muted [&:has([role=checkbox])]:pr-0', className)} {...props} />
+    <th ref={ref} className={cn('h-10 whitespace-nowrap px-3 text-left align-middle text-[0.7rem] font-semibold uppercase tracking-wider text-text-muted sm:h-12 sm:px-4 [&:has([role=checkbox])]:pr-0', className)} {...props} />
   )
 );
 TableHead.displayName = 'TableHead';
 
 const TableCell = React.forwardRef<HTMLTableCellElement, React.TdHTMLAttributes<HTMLTableCellElement>>(
   ({ className, ...props }, ref) => (
-    <td ref={ref} className={cn('p-4 align-middle [&:has([role=checkbox])]:pr-0', className)} {...props} />
+    <td ref={ref} className={cn('p-3 align-middle sm:p-4 [&:has([role=checkbox])]:pr-0', className)} {...props} />
   )
 );
 TableCell.displayName = 'TableCell';

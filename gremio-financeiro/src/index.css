@@ -34,6 +34,25 @@
     color-scheme: dark;
   }
 
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  @media (min-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: inherit;
+    }
+  }
+
   select,
   select option {
     color-scheme: dark;

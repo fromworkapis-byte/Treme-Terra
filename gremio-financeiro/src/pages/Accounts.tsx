@@ -136,7 +136,7 @@ export function Accounts() {
                     <TableHead>Tipo</TableHead>
                     <TableHead>Saldo</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="w-32">Ações</TableHead>
+                    <TableHead className="sticky right-0 z-10 w-32 bg-secondary text-right shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -182,8 +182,8 @@ export function Accounts() {
                               </Label>
                             </div>
                           </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-1">
+                          <TableCell className="sticky right-0 z-10 bg-secondary shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">
+                            <div className="flex items-center justify-end gap-1">
                               <Button variant="ghost" size="icon" onClick={() => handleOpenStatement(account)} aria-label="Ver extrato">
                                 <ChevronDown className="w-4 h-4" />
                               </Button>

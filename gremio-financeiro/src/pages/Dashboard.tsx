@@ -48,7 +48,7 @@ export function Dashboard() {
         title="Dashboard"
         description="Visão rápida do caixa e das mensalidades"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-sm:w-full max-sm:justify-between">
             <Button variant="ghost" size="icon" onClick={() => setMonthYear(getPreviousMonthYear(monthYear))} aria-label="Mês anterior">
               <ChevronLeft className="w-4 h-4" />
             </Button>
@@ -102,12 +102,12 @@ export function Dashboard() {
               <>
                 <ul className="divide-y divide-border">
                   {pending.slice(0, showAllPending ? pending.length : 8).map(status => (
-                    <li key={status.member.id} className="py-2 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-text-primary">{militaryRankLabel(status.member.rank)} {status.member.name}</p>
-                        <p className="text-xs text-text-muted">{status.member.phone || 'Sem WhatsApp cadastrado'}</p>
+                    <li key={status.member.id} className="flex items-center justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-text-primary">{militaryRankLabel(status.member.rank)} {status.member.name}</p>
+                        <p className="truncate text-xs text-text-muted">{status.member.phone || 'Sem WhatsApp cadastrado'}</p>
                       </div>
-                      <Badge variant="danger">Pendente</Badge>
+                      <Badge variant="danger" className="shrink-0">Pendente</Badge>
                     </li>
                   ))}
                   {pending.length > 8 && !showAllPending && <li className="pt-3 text-sm text-text-muted">+ {pending.length - 8} integrantes</li>}
@@ -136,12 +136,12 @@ export function Dashboard() {
               <>
                 <ul className="divide-y divide-border">
                   {paid.slice(0, showAllPaid ? paid.length : 8).map(status => (
-                    <li key={status.member.id} className="py-2 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-text-primary">{militaryRankLabel(status.member.rank)} {status.member.name}</p>
+                    <li key={status.member.id} className="flex items-center justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-text-primary">{militaryRankLabel(status.member.rank)} {status.member.name}</p>
                         <p className="text-xs text-text-muted">{formatBRL(status.amount)}</p>
                       </div>
-                      <Badge variant="success">Pago</Badge>
+                      <Badge variant="success" className="shrink-0">Pago</Badge>
                     </li>
                   ))}
                   {paid.length > 8 && !showAllPaid && <li className="pt-3 text-sm text-text-muted">+ {paid.length - 8} integrantes</li>}
