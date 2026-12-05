@@ -81,8 +81,12 @@ export function Accounts() {
   const handleRecalculate = async () => {
     setMessage('');
     try {
-      await recalculate.mutateAsync();
-      setMessage('Saldos recalculados a partir das movimentações.');
+      const removed = await recalculate.mutateAsync();
+      setMessage(
+        removed > 0
+          ? `Saldos recalculados. ${removed} lançamento(s) duplicado(s) de mensalidade foram removidos.`
+          : 'Saldos recalculados a partir das movimentações.',
+      );
     } catch {
       setMessage('Não foi possível recalcular os saldos.');
     }

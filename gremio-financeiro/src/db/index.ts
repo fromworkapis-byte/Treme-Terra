@@ -506,7 +506,10 @@ export async function deleteMemberPaymentRecord(id: string): Promise<void> {
 /** Cria entradas para pagamentos antigos que ainda não viraram lançamento. */
 export async function migrateMemberPaymentEntries(): Promise<void> {
   const flag = await db.settings.get('duesEntriesMigrated');
-  if ((flag?.value as { done?: boolean } | undefined)?.done) return;
+  if ((flag?.value as { done?: boolean } | undefined)?.done) {
+    await dedupeMemberPaymentEntries();
+    return;
+  }
 
   const billingRow = await db.settings.get('billing');
   const billing = (billingRow?.value || {}) as Partial<BillingSettings>;
@@ -525,7 +528,42 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
     description: 'Entradas das mensalidades do efetivo migradas',
     updatedAt: new Date().toISOString(),
   });
+  await dedupeMemberPaymentEntries();
   await updateAllAccountBalances();
+}
+
+/**
+ * Remove lançamentos duplicados gerados automaticamente para a mesma mensalidade.
+ * Mantém o lançamento vinculado ao pagamento (entryId) ou o mais recente.
+ */
+export async function dedupeMemberPaymentEntries(): Promise<number> {
+  const [payments, entries] = await Promise.all([
+    db.memberPayments.toArray(),
+    db.entries.toArray(),
+  ]);
+  const entriesById = new Map(entries.map(entry => [entry.id, entry]));
+  const toDelete: string[] = [];
+
+  for (const payment of payments) {
+    const matches = entries.filter(entry => (entry.notes || '').includes(`memberPaymentId:${payment.id}`));
+    if (matches.length <= 1) continue;
+
+    const preferred = (payment.entryId && entriesById.get(payment.entryId))
+      || [...matches].sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))[0];
+
+    for (const entry of matches) {
+      if (entry.id !== preferred.id) toDelete.push(entry.id);
+    }
+
+    if (payment.entryId !== preferred.id) {
+      await db.memberPayments.update(payment.id, { entryId: preferred.id, updatedAt: new Date().toISOString() });
+    }
+  }
+
+  if (toDelete.length === 0) return 0;
+  await db.entries.bulkDelete(toDelete);
+  await updateAllAccountBalances();
+  return toDelete.length;
 }
 
 // ===== SEED DATA =====

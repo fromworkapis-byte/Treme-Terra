@@ -115,7 +115,12 @@ export function useDeleteAccount() {
 export function useRecalculateAccountBalances() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => updateAllAccountBalances(),
+    mutationFn: async () => {
+      const { dedupeMemberPaymentEntries } = await import('../db');
+      const removed = await dedupeMemberPaymentEntries();
+      await updateAllAccountBalances();
+      return removed;
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
