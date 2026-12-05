@@ -265,6 +265,7 @@ registerCloudSyncHooks(db);
 export async function initializeLocalDatabase(): Promise<void> {
   await seedDatabase();
   await migrateMemberPaymentEntries();
+  await repairOrphanedMovements();
 }
 
 export async function startSharedSync(): Promise<void> {
@@ -536,6 +537,57 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * Remove lançamentos duplicados gerados automaticamente para a mesma mensalidade.
  * Mantém o lançamento vinculado ao pagamento (entryId) ou o mais recente.
  */
+/**
+ * Movimentações antigas podiam ficar presas a uma conta que não existe mais
+ * (ex.: "acc-pix" removida). Elas somavam/subtraíam no cálculo, mas não apareciam
+ * em lugar nenhum. Reatribui para a conta correta (pela configuração de cobrança
+ * ou pela única conta ativa).
+ */
+export async function repairOrphanedMovements(): Promise<number> {
+  const [accounts, entries, expenses, transfers] = await Promise.all([
+    db.accounts.toArray(),
+    db.entries.toArray(),
+    db.expenses.toArray(),
+    db.transfers.toArray(),
+  ]);
+
+  const activeIds = new Set(accounts.filter(account => account.isActive).map(account => account.id));
+  const orphanEntries = entries.filter(entry => !activeIds.has(entry.accountId));
+  const orphanExpenses = expenses.filter(expense => !activeIds.has(expense.accountId));
+  const orphanTransfers = transfers.filter(
+    transfer => !activeIds.has(transfer.fromAccountId) || !activeIds.has(transfer.toAccountId),
+  );
+
+  if (!orphanEntries.length && !orphanExpenses.length && !orphanTransfers.length) return 0;
+
+  const billingRow = await db.settings.get('billing');
+  const billing = (billingRow?.value || {}) as Partial<BillingSettings>;
+  const destination = await resolveDuesDestination(billing).catch(() => null);
+  const fallbackAccountId = destination?.accountId || accounts.find(account => account.isActive)?.id;
+  if (!fallbackAccountId) return 0;
+
+  const now = new Date().toISOString();
+  await db.transaction('rw', db.entries, db.expenses, db.transfers, async () => {
+    for (const entry of orphanEntries) {
+      await db.entries.update(entry.id, { accountId: fallbackAccountId, updatedAt: now });
+    }
+    for (const expense of orphanExpenses) {
+      await db.expenses.update(expense.id, { accountId: fallbackAccountId, updatedAt: now });
+    }
+    for (const transfer of orphanTransfers) {
+      const patch: Partial<Transfer> = { updatedAt: now };
+      if (!activeIds.has(transfer.fromAccountId)) patch.fromAccountId = fallbackAccountId;
+      if (!activeIds.has(transfer.toAccountId)) patch.toAccountId = fallbackAccountId;
+      if (patch.fromAccountId !== patch.toAccountId) {
+        await db.transfers.update(transfer.id, patch);
+      }
+    }
+  });
+
+  await updateAllAccountBalances();
+  return orphanEntries.length + orphanExpenses.length + orphanTransfers.length;
+}
+
 export async function dedupeMemberPaymentEntries(): Promise<number> {
   const [payments, entries] = await Promise.all([
     db.memberPayments.toArray(),

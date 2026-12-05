@@ -116,10 +116,11 @@ export function useRecalculateAccountBalances() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      const { dedupeMemberPaymentEntries } = await import('../db');
+      const { dedupeMemberPaymentEntries, repairOrphanedMovements } = await import('../db');
+      const repaired = await repairOrphanedMovements();
       const removed = await dedupeMemberPaymentEntries();
       await updateAllAccountBalances();
-      return removed;
+      return { removed, repaired };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
