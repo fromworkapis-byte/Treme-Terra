@@ -262,11 +262,19 @@ export const db = new GremioDatabase();
 
 registerCloudSyncHooks(db);
 
-export async function initializeSharedDatabase(): Promise<void> {
-  await initializeCloudData(db);
+export async function initializeLocalDatabase(): Promise<void> {
   await seedDatabase();
   await migrateMemberPaymentEntries();
+}
+
+export async function startSharedSync(): Promise<void> {
+  await initializeCloudData(db);
   await startCloudSync(db);
+}
+
+export async function initializeSharedDatabase(): Promise<void> {
+  await initializeLocalDatabase();
+  await startSharedSync();
 }
 
 // Attach helper functions to db instance

@@ -6,7 +6,7 @@ import { AlertCircle, Database, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { MainLayout } from './components/layout/MainLayout';
 import { Dashboard, Entries, Expenses, Movements, Accounts, Members, Reports, Audit, Settings } from './pages';
-import { initializeSharedDatabase } from './db';
+import { initializeLocalDatabase, startSharedSync } from './db';
 import {
   getCloudSyncStatus,
   subscribeCloudDataChanges,
@@ -28,6 +28,7 @@ const queryClient = new QueryClient({
 });
 
 let databaseInitialization: Promise<void> | undefined;
+let cloudSyncStarted = false;
 
 function AppRoutes() {
   const [isReady, setIsReady] = React.useState(false);
@@ -47,10 +48,18 @@ function AppRoutes() {
       setInitializationError('');
       try {
         if (!databaseInitialization) {
-          databaseInitialization = initializeSharedDatabase();
+          databaseInitialization = initializeLocalDatabase();
         }
         await databaseInitialization;
         if (active) setIsReady(true);
+
+        if (!cloudSyncStarted) {
+          cloudSyncStarted = true;
+          void startSharedSync().catch((error) => {
+            cloudSyncStarted = false;
+            console.error('Erro ao sincronizar com Firebase:', error);
+          });
+        }
       } catch (error) {
         databaseInitialization = undefined;
         if (active) {
