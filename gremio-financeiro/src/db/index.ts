@@ -545,15 +545,18 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * ou pela única conta ativa).
  */
 async function applyBalanceRepair2026_12(): Promise<void> {
-  const flag = await db.settings.get('balanceRepair2026_12_v1');
+  const flag = await db.settings.get('balanceRepair2026_12_v2');
   if ((flag?.value as { done?: boolean } | undefined)?.done) return;
 
   const accounts = await db.accounts.toArray();
-  const nubankPix = accounts.find(account => account.id === '996f0fe0-503d-4afa-9dbf-762e133d100f');
+  const nubankPix =
+    accounts.find(account => account.id === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+    || accounts.find(account => account.isActive && account.type === 'PIX' && account.name.toLowerCase().includes('nubank'))
+    || accounts.find(account => account.type === 'PIX' && account.name.toLowerCase().includes('nubank'));
+
   if (!nubankPix) {
-    // Not this database; nothing to repair.
     await db.settings.put({
-      key: 'balanceRepair2026_12_v1',
+      key: 'balanceRepair2026_12_v2',
       value: { done: true, skipped: true },
       description: 'Ajuste de saldo inicial (dez/2026)',
       updatedAt: new Date().toISOString(),
@@ -574,10 +577,14 @@ async function applyBalanceRepair2026_12(): Promise<void> {
   );
 
   await db.transaction('rw', db.accounts, db.entries, db.memberPayments, db.settings, async () => {
-    // Saldo inicial real antes das mensalidades de dezembro (novembro já está incluído nele).
-    await db.accounts.update(nubankPix.id, { initialBalance: 5215, updatedAt: now });
+    // Garante que a conta real aparece e tem o saldo inicial informado (R$ 52,15; novembro já incluso).
+    await db.accounts.update(nubankPix.id, {
+      isActive: true,
+      initialBalance: 5215,
+      updatedAt: now,
+    });
 
-    // Desativa a conta bancária duplicada vazia para não somar no total.
+    // Desativa conta bancária duplicada vazia para não somar no total.
     const accBank = await db.accounts.get('acc-bank');
     if (accBank) {
       const hasMovements = await hasAccountMovements('acc-bank');
@@ -599,7 +606,7 @@ async function applyBalanceRepair2026_12(): Promise<void> {
     }
 
     await db.settings.put({
-      key: 'balanceRepair2026_12_v1',
+      key: 'balanceRepair2026_12_v2',
       value: { done: true },
       description: 'Ajuste de saldo inicial (dez/2026)',
       updatedAt: now,
