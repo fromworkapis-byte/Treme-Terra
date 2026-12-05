@@ -96,7 +96,7 @@ export function Accounts() {
     <div className="space-y-6">
       <PageHeader
         title="Contas e Caixa"
-        description="Gerencie contas e caixa. Para bater com o banco, edite a conta e informe o saldo que aparece no aplicativo."
+        description="O saldo de cada conta é calculado pelo dinheiro inicial + entradas − despesas e transferências."
         actions={
           <Button variant="primary" onClick={handleOpenCreate}>
             <Plus className="w-4 h-4 mr-2" />
@@ -165,8 +165,11 @@ export function Accounts() {
                           <TableCell>
                             <Badge variant="info">{ACCOUNT_TYPE_LABELS[account.type]}</Badge>
                           </TableCell>
-                          <TableCell className="font-mono font-medium text-text-primary">
-                            {formatBRL(account.balance)}
+                          <TableCell>
+                            <p className="font-mono font-medium text-text-primary">{formatBRL(account.balance)}</p>
+                            <p className="mt-0.5 text-[11px] leading-tight text-text-muted">
+                              Inicial {formatBRL(account.initialBalance)} · +{formatBRL(account.income + account.transferIn)} · −{formatBRL(account.expense + account.transferOut)}
+                            </p>
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
@@ -187,7 +190,7 @@ export function Accounts() {
                               <Button variant="ghost" size="icon" onClick={() => handleOpenStatement(account)} aria-label="Ver extrato">
                                 <ChevronDown className="w-4 h-4" />
                               </Button>
-                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label="Editar conta e acertar saldo" title="Editar conta / acertar saldo">
+                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label="Editar conta" title="Editar conta">
                                 <Edit className="w-4 h-4" />
                               </Button>
                               <Button variant="ghost" size="icon" onClick={() => handleOpenDelete(account)} aria-label="Excluir" className="text-danger hover:text-danger">

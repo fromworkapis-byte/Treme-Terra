@@ -2,7 +2,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   db, formatBRL, parseBRL, formatDateBR, getCurrentMonthYear, updateAllAccountBalances,
-  setAccountCurrentBalance,
+  summarizeAccounts,
   addAttachment, getAttachments, deleteAttachment,
   recordMemberPayment, recordMemberPayments, deleteMemberPaymentRecord,
 } from '../db';
@@ -37,7 +37,26 @@ export const queryKeys = {
 export function useAccounts() {
   return useQuery({
     queryKey: queryKeys.accounts,
-    queryFn: () => db.accounts.filter(account => account.isActive).toArray(),
+    queryFn: async () => {
+      const [accounts, entries, expenses, transfers] = await Promise.all([
+        db.accounts.filter(account => account.isActive).toArray(),
+        db.entries.toArray(),
+        db.expenses.toArray(),
+        db.transfers.toArray(),
+      ]);
+      const summaries = summarizeAccounts(accounts, entries, expenses, transfers);
+      return accounts.map(account => ({
+        ...account,
+        ...(summaries.get(account.id) ?? {
+          initialBalance: account.initialBalance ?? 0,
+          income: 0,
+          expense: 0,
+          transferIn: 0,
+          transferOut: 0,
+          balance: account.initialBalance ?? 0,
+        }),
+      }));
+    },
   });
 }
 
@@ -70,21 +89,9 @@ export function useCreateAccount() {
 export function useUpdateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      id,
-      data,
-      currentBalance,
-    }: {
-      id: string;
-      data: Partial<Account>;
-      currentBalance?: number;
-    }) => {
+    mutationFn: async ({ id, data }: { id: string; data: Partial<Account> }) => {
       await db.accounts.update(id, { ...data, updatedAt: new Date().toISOString() });
-      if (currentBalance !== undefined) {
-        await setAccountCurrentBalance(id, currentBalance);
-      } else if (data.initialBalance !== undefined) {
-        await db.updateAccountBalance(id);
-      }
+      if (data.initialBalance !== undefined) await db.updateAccountBalance(id);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
@@ -844,23 +851,27 @@ export function useDashboardKPIs() {
       const monthEntries = entries.filter(e => e.date >= monthStart && e.date <= monthEnd);
       const monthExpenses = expenses.filter(e => e.date >= monthStart && e.date <= monthEnd);
       
-      const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
+      const activeAccounts = accounts.filter(account => account.isActive);
+      const summaries = summarizeAccounts(accounts, entries, expenses, transfers);
+      const balanceOf = (account: Account | undefined) => account ? (summaries.get(account.id)?.balance ?? 0) : 0;
+      const totalBalance = activeAccounts.reduce((sum, account) => sum + balanceOf(account), 0);
+
       const monthIncome = monthEntries.reduce((sum, e) => sum + e.amount, 0);
       const monthExpense = monthExpenses.reduce((sum, e) => sum + e.amount, 0);
       const monthResult = monthIncome - monthExpense;
-      
-      const cashAccount = accounts.find(a => a.type === 'CASH');
-      const bankAccount = accounts.find(a => a.type === 'BANK');
-      const pixAccount = accounts.find(a => a.type === 'PIX');
-      
+
+      const cashAccount = activeAccounts.find(a => a.type === 'CASH');
+      const bankAccount = activeAccounts.find(a => a.type === 'BANK');
+      const pixAccount = activeAccounts.find(a => a.type === 'PIX');
+
       return {
         totalBalance,
         monthIncome,
         monthExpense,
         monthResult,
-        cashBalance: cashAccount?.balance || 0,
-        bankBalance: bankAccount?.balance || 0,
-        pixBalance: pixAccount?.balance || 0,
+        cashBalance: balanceOf(cashAccount),
+        bankBalance: balanceOf(bankAccount),
+        pixBalance: balanceOf(pixAccount),
       };
     },
   });

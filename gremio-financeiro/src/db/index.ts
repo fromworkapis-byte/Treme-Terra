@@ -55,7 +55,6 @@ export class GremioDatabase extends Dexie {
   updateAccountBalance!: (accountId: string) => Promise<void>;
   updateAllAccountBalances!: () => Promise<void>;
   recalculateAccountBalance!: (accountId: string) => Promise<number>;
-  setAccountCurrentBalance!: (accountId: string, targetBalance: number) => Promise<number>;
   private readonly remoteWriteKeys = new Set<string>();
 
   constructor() {
@@ -282,7 +281,6 @@ export async function initializeSharedDatabase(): Promise<void> {
 db.updateAccountBalance = updateAccountBalance;
 db.updateAllAccountBalances = updateAllAccountBalances;
 db.recalculateAccountBalance = recalculateAccountBalance;
-db.setAccountCurrentBalance = setAccountCurrentBalance;
 
 // ===== ANEXOS (COMPROVANTES) =====
 
@@ -632,21 +630,16 @@ export async function seedDatabase() {
 // ===== HELPERS DE CÁLCULO =====
 
 export async function recalculateAccountBalance(accountId: string): Promise<number> {
-  const [entries, expenses, transfersIn, transfersOut] = await Promise.all([
+  const account = await db.accounts.get(accountId);
+  if (!account) return 0;
+
+  const [entries, expenses, transfers] = await Promise.all([
     db.entries.where('accountId').equals(accountId).toArray(),
     db.expenses.where('accountId').equals(accountId).toArray(),
-    db.transfers.where('toAccountId').equals(accountId).toArray(),
-    db.transfers.where('fromAccountId').equals(accountId).toArray(),
+    db.transfers.where('fromAccountId').equals(accountId).or('toAccountId').equals(accountId).toArray(),
   ]);
 
-  const account = await db.accounts.get(accountId);
-  const initialBalance = account?.initialBalance ?? 0;
-  const income = entries.reduce((sum, e) => sum + e.amount, 0);
-  const expense = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const transferIn = transfersIn.reduce((sum, t) => sum + t.amount, 0);
-  const transferOut = transfersOut.reduce((sum, t) => sum + t.amount, 0);
-
-  return initialBalance + income - expense + transferIn - transferOut;
+  return summarizeAccounts([account], entries, expenses, transfers).get(accountId)?.balance ?? 0;
 }
 
 export async function updateAccountBalance(accountId: string): Promise<void> {
@@ -659,26 +652,67 @@ export async function updateAllAccountBalances(): Promise<void> {
   await Promise.all(accounts.map(a => updateAccountBalance(a.id)));
 }
 
+export interface AccountSummary {
+  initialBalance: number;
+  income: number;
+  expense: number;
+  transferIn: number;
+  transferOut: number;
+  balance: number;
+}
+
 /**
- * Define o saldo ATUAL da conta para o valor informado (ex.: o que aparece
- * no aplicativo do banco). Ajusta apenas o saldo inicial; entradas, despesas
- * e transferências continuam intactas e os próximos lançamentos somam normalmente.
+ * Calcula o saldo de cada conta a partir do saldo inicial e das movimentações.
+ * É a única fonte da verdade usada pelas telas, então o saldo exibido sempre
+ * bate com: inicial + entradas − despesas + transferências recebidas − enviadas.
  */
-export async function setAccountCurrentBalance(accountId: string, targetBalance: number): Promise<number> {
-  const account = await db.accounts.get(accountId);
-  if (!account) throw new Error('Conta não encontrada');
+export function summarizeAccounts(
+  accounts: Account[],
+  entries: Array<Pick<Entry, 'accountId' | 'amount'>>,
+  expenses: Array<Pick<Expense, 'accountId' | 'amount'>>,
+  transfers: Array<Pick<Transfer, 'fromAccountId' | 'toAccountId' | 'amount'>>,
+): Map<string, AccountSummary> {
+  const summaries = new Map<string, AccountSummary>();
+  for (const account of accounts) {
+    const initialBalance = account.initialBalance ?? 0;
+    summaries.set(account.id, {
+      initialBalance,
+      income: 0,
+      expense: 0,
+      transferIn: 0,
+      transferOut: 0,
+      balance: initialBalance,
+    });
+  }
 
-  const target = Math.round(targetBalance);
-  const current = await recalculateAccountBalance(accountId);
-  const initialBalance = (account.initialBalance ?? 0) + (target - current);
+  for (const entry of entries) {
+    const summary = summaries.get(entry.accountId);
+    if (!summary) continue;
+    summary.income += entry.amount;
+    summary.balance += entry.amount;
+  }
 
-  await db.accounts.update(accountId, {
-    initialBalance,
-    balance: target,
-    updatedAt: new Date().toISOString(),
-  });
+  for (const expense of expenses) {
+    const summary = summaries.get(expense.accountId);
+    if (!summary) continue;
+    summary.expense += expense.amount;
+    summary.balance -= expense.amount;
+  }
 
-  return target;
+  for (const transfer of transfers) {
+    const outgoing = summaries.get(transfer.fromAccountId);
+    if (outgoing) {
+      outgoing.transferOut += transfer.amount;
+      outgoing.balance -= transfer.amount;
+    }
+    const incoming = summaries.get(transfer.toAccountId);
+    if (incoming) {
+      incoming.transferIn += transfer.amount;
+      incoming.balance += transfer.amount;
+    }
+  }
+
+  return summaries;
 }
 
 // ===== FORMATAÇÃO =====
