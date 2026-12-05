@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button, Input, Select, Textarea, Card, CardContent, CardHeader, CardTitle, Checkbox, Label } from '../ui';
 import { useCreateAccount, useUpdateAccount } from '../../hooks/useFinancialData';
+import { formatBRL } from '../../db';
 import type { Account, AccountType } from '../../types';
 
 const accountSchema = z.object({
@@ -38,7 +39,7 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
   const defaultValues: AccountFormData = {
     name: initialData?.name || '',
     type: initialData?.type || 'CASH',
-    balance: initialData ? ((initialData.initialBalance ?? initialData.balance) / 100).toFixed(2).replace('.', ',') : '',
+    balance: initialData ? (initialData.balance / 100).toFixed(2).replace('.', ',') : '',
     isActive: initialData?.isActive ?? true,
     description: initialData?.description || '',
   };
@@ -57,21 +58,26 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
   const watchedBalance = watch('balance');
 
   const handleSubmitForm = async (data: AccountFormData) => {
-    const balanceCents = data.balance ? Math.round(parseFloat(data.balance.replace(/\./g, '').replace(',', '.')) * 100) : 0;
-    
-    const accountData = {
+    const balanceCents = data.balance
+      ? Math.round(parseFloat(data.balance.replace(/\./g, '').replace(',', '.')) * 100)
+      : undefined;
+
+    const accountFields = {
       name: data.name,
       type: data.type as AccountType,
-      initialBalance: balanceCents,
       isActive: data.isActive,
       description: data.description,
     };
 
     try {
       if (isEditing && initialData) {
-        await updateAccount.mutateAsync({ id: initialData.id, data: accountData });
+        await updateAccount.mutateAsync({
+          id: initialData.id,
+          data: accountFields,
+          currentBalance: balanceCents,
+        });
       } else {
-        await createAccount.mutateAsync(accountData);
+        await createAccount.mutateAsync({ ...accountFields, initialBalance: balanceCents ?? 0 });
       }
       onSuccess?.();
     } catch (error) {
@@ -109,15 +115,32 @@ export function AccountForm({ initialData, onSuccess, onCancel }: AccountFormPro
             />
           </div>
 
+          {isEditing && initialData && (
+            <div className="rounded-lg border border-info/30 bg-info/10 p-3 text-sm text-text-secondary">
+              <p>
+                Saldo calculado pelas movimentações:{' '}
+                <strong className="font-mono text-text-primary">{formatBRL(initialData.balance)}</strong>
+              </p>
+              <p className="mt-1 text-xs">
+                Digite abaixo o valor que aparece no banco/app. O sistema ajusta a base do saldo, sem apagar nem
+                duplicar entradas — os próximos PIX e despesas continuam somando normalmente.
+              </p>
+            </div>
+          )}
+
           <Input
-            label="Saldo inicial (R$)"
+            label={isEditing ? 'Saldo atual (R$)' : 'Saldo inicial (R$)'}
             placeholder="0,00"
             value={watchedBalance}
             onChange={(e) => setValue('balance', formatAmount(e.target.value))}
             {...register('balance')}
             error={errors.balance?.message}
             inputMode="decimal"
-            hint="Valor inicial da conta. Entradas, despesas e transferências atualizam o saldo atual automaticamente."
+            hint={
+              isEditing
+                ? 'Coloque o valor que você vê na conta. Deixe em branco para não alterar o saldo.'
+                : 'Valor que a conta já possui hoje. Entradas, despesas e transferências passam a somar/subtrair a partir dele.'
+            }
           />
 
           <div className="flex items-center gap-4">

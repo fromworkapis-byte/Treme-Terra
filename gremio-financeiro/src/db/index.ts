@@ -55,6 +55,7 @@ export class GremioDatabase extends Dexie {
   updateAccountBalance!: (accountId: string) => Promise<void>;
   updateAllAccountBalances!: () => Promise<void>;
   recalculateAccountBalance!: (accountId: string) => Promise<number>;
+  setAccountCurrentBalance!: (accountId: string, targetBalance: number) => Promise<number>;
   private readonly remoteWriteKeys = new Set<string>();
 
   constructor() {
@@ -281,6 +282,7 @@ export async function initializeSharedDatabase(): Promise<void> {
 db.updateAccountBalance = updateAccountBalance;
 db.updateAllAccountBalances = updateAllAccountBalances;
 db.recalculateAccountBalance = recalculateAccountBalance;
+db.setAccountCurrentBalance = setAccountCurrentBalance;
 
 // ===== ANEXOS (COMPROVANTES) =====
 
@@ -655,6 +657,28 @@ export async function updateAccountBalance(accountId: string): Promise<void> {
 export async function updateAllAccountBalances(): Promise<void> {
   const accounts = await db.accounts.toArray();
   await Promise.all(accounts.map(a => updateAccountBalance(a.id)));
+}
+
+/**
+ * Define o saldo ATUAL da conta para o valor informado (ex.: o que aparece
+ * no aplicativo do banco). Ajusta apenas o saldo inicial; entradas, despesas
+ * e transferências continuam intactas e os próximos lançamentos somam normalmente.
+ */
+export async function setAccountCurrentBalance(accountId: string, targetBalance: number): Promise<number> {
+  const account = await db.accounts.get(accountId);
+  if (!account) throw new Error('Conta não encontrada');
+
+  const target = Math.round(targetBalance);
+  const current = await recalculateAccountBalance(accountId);
+  const initialBalance = (account.initialBalance ?? 0) + (target - current);
+
+  await db.accounts.update(accountId, {
+    initialBalance,
+    balance: target,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return target;
 }
 
 // ===== FORMATAÇÃO =====

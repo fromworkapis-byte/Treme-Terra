@@ -2,6 +2,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   db, formatBRL, parseBRL, formatDateBR, getCurrentMonthYear, updateAllAccountBalances,
+  setAccountCurrentBalance,
   addAttachment, getAttachments, deleteAttachment,
   recordMemberPayment, recordMemberPayments, deleteMemberPaymentRecord,
 } from '../db';
@@ -69,9 +70,21 @@ export function useCreateAccount() {
 export function useUpdateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: Partial<Account> }) => {
+    mutationFn: async ({
+      id,
+      data,
+      currentBalance,
+    }: {
+      id: string;
+      data: Partial<Account>;
+      currentBalance?: number;
+    }) => {
       await db.accounts.update(id, { ...data, updatedAt: new Date().toISOString() });
-      if (data.initialBalance !== undefined) await db.updateAccountBalance(id);
+      if (currentBalance !== undefined) {
+        await setAccountCurrentBalance(id, currentBalance);
+      } else if (data.initialBalance !== undefined) {
+        await db.updateAccountBalance(id);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts });

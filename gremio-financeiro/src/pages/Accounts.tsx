@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Plus, Edit, Trash, Wallet, CreditCard, Smartphone, Building, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button, Input, Select, Badge, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, Switch, Label } from '../components/ui';
 import { PageHeader } from '../components/layout';
-import { useAccounts, useCreateAccount, useUpdateAccount, useDeleteAccount, useRecalculateAccountBalances } from '../hooks/useFinancialData';
+import { useAccounts, useCreateAccount, useUpdateAccount, useDeleteAccount, useRecalculateAccountBalances, useEntries, useExpenses, useTransfers } from '../hooks/useFinancialData';
 import { formatBRL, formatDateBR } from '../db';
 import { AccountForm } from '../components/forms';
 import type { Account, Entry, Expense, Transfer } from '../types';
@@ -96,7 +96,7 @@ export function Accounts() {
     <div className="space-y-6">
       <PageHeader
         title="Contas e Caixa"
-        description="Gerencie contas bancárias, caixa físico e transferências"
+        description="Gerencie contas e caixa. Para bater com o banco, edite a conta e informe o saldo que aparece no aplicativo."
         actions={
           <Button variant="primary" onClick={handleOpenCreate}>
             <Plus className="w-4 h-4 mr-2" />
@@ -187,7 +187,7 @@ export function Accounts() {
                               <Button variant="ghost" size="icon" onClick={() => handleOpenStatement(account)} aria-label="Ver extrato">
                                 <ChevronDown className="w-4 h-4" />
                               </Button>
-                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label="Editar">
+                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label="Editar conta e acertar saldo" title="Editar conta / acertar saldo">
                                 <Edit className="w-4 h-4" />
                               </Button>
                               <Button variant="ghost" size="icon" onClick={() => handleOpenDelete(account)} aria-label="Excluir" className="text-danger hover:text-danger">
@@ -262,26 +262,43 @@ interface AccountStatementProps {
 function AccountStatement({ account, onClose }: AccountStatementProps) {
   const { data: entries } = useEntries({ accountId: account.id });
   const { data: expenses } = useExpenses({ accountId: account.id });
-  const { data: transfersIn } = useTransfers({ accountId: account.id }); // This needs fixing - we need separate hooks for in/out
-
-  // For now, let's fetch all transfers and filter
   const { data: allTransfers } = useTransfers();
 
   const movements = React.useMemo(() => {
     const items = [
       ...(entries || []).map(e => ({ ...e, type: 'entry' as const })),
       ...(expenses || []).map(e => ({ ...e, type: 'expense' as const })),
-      ...(allTransfers || []).filter(t => t.toAccountId === account.id).map(t => ({ ...t, type: 'transfer_in' as const })),
-      ...(allTransfers || []).filter(t => t.fromAccountId === account.id).map(t => ({ ...t, type: 'transfer_out' as const })),
+      ...(allTransfers || [])
+        .filter(t => t.toAccountId === account.id)
+        .map(t => ({
+          ...t,
+          description: t.notes || `Transferência de ${t.fromAccount?.name || 'outra conta'}`,
+          type: 'transfer_in' as const,
+        })),
+      ...(allTransfers || [])
+        .filter(t => t.fromAccountId === account.id)
+        .map(t => ({
+          ...t,
+          description: t.notes || `Transferência para ${t.toAccount?.name || 'outra conta'}`,
+          type: 'transfer_out' as const,
+        })),
     ];
-    return items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [entries, expenses, allTransfers, account.id]);
+    const sorted = items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  const totalIn = entries?.reduce((s, e) => s + e.amount, 0) || 0;
-  const totalOut = (expenses?.reduce((s, e) => s + e.amount, 0) || 0) + 
+    // Saldo exibido em cada linha = saldo logo após aquela movimentação.
+    let running = account.balance;
+    return sorted.map(m => {
+      const signed = m.type === 'entry' || m.type === 'transfer_in' ? m.amount : -m.amount;
+      const balanceAfter = running;
+      running -= signed;
+      return { ...m, balanceAfter };
+    });
+  }, [entries, expenses, allTransfers, account.id, account.balance]);
+
+  const totalIn = (entries?.reduce((s, e) => s + e.amount, 0) || 0) +
+    (allTransfers?.filter(t => t.toAccountId === account.id).reduce((s, t) => s + t.amount, 0) || 0);
+  const totalOut = (expenses?.reduce((s, e) => s + e.amount, 0) || 0) +
     (allTransfers?.filter(t => t.fromAccountId === account.id).reduce((s, t) => s + t.amount, 0) || 0);
-  const totalInTransfers = allTransfers?.filter(t => t.toAccountId === account.id).reduce((s, t) => s + t.amount, 0) || 0;
-  const totalOutTransfers = allTransfers?.filter(t => t.fromAccountId === account.id).reduce((s, t) => s + t.amount, 0) || 0;
 
   return (
     <div className="space-y-4 max-h-[60vh] overflow-y-auto">
@@ -289,15 +306,15 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4 bg-tertiary/50 rounded-lg">
         <div>
           <p className="text-sm text-text-muted">Saldo Inicial</p>
-          <p className="font-medium text-text-primary">{formatBRL(account.balance - totalIn - totalInTransfers + totalOut + totalOutTransfers)}</p>
+          <p className="font-medium text-text-primary">{formatBRL(account.initialBalance ?? 0)}</p>
         </div>
         <div>
           <p className="text-sm text-text-muted">Total Entradas</p>
-          <p className="font-medium text-success">+{formatBRL(totalIn + totalInTransfers)}</p>
+          <p className="font-medium text-success">+{formatBRL(totalIn)}</p>
         </div>
         <div>
           <p className="text-sm text-text-muted">Total Saídas</p>
-          <p className="font-medium text-danger">-{formatBRL(totalOut + totalOutTransfers)}</p>
+          <p className="font-medium text-danger">-{formatBRL(totalOut)}</p>
         </div>
         <div>
           <p className="text-sm text-text-muted">Saldo Atual</p>
@@ -357,8 +374,7 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
                       {['entry', 'transfer_in'].includes(m.type) ? '+' : '-'}{formatBRL(amount)}
                     </TableCell>
                     <TableCell className="font-mono text-text-secondary">
-                      {/* Running balance would need calculation */}
-                      {formatBRL(account.balance)}
+                      {formatBRL(m.balanceAfter)}
                     </TableCell>
                   </TableRow>
                 );
