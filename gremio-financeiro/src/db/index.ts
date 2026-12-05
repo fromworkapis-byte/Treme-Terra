@@ -22,25 +22,9 @@ import type {
 } from '../types';
 import { CURRENT_USER } from '../lib/currentUser';
 import type { BillingSettings } from '../lib/billing';
-import {
-  initializeCloudData,
-  registerCloudSyncHooks,
-  replaceCloudDataWithLocal,
-  startCloudSync,
-} from './cloudSync';
-
-export interface CloudSyncQueueEntry {
-  id: string;
-  localTable: string;
-  remoteTable: string;
-  action: 'upsert' | 'delete';
-  key: string;
-  row?: Record<string, unknown>;
-  revision: string;
-}
 
 // ===== DATABASE CLASS =====
-export class GremioDatabase extends Dexie {
+class GremioDatabase extends Dexie {
   users!: EntityTable<User, 'id'>;
   members!: EntityTable<Member, 'id'>;
   accounts!: EntityTable<Account, 'id'>;
@@ -52,11 +36,6 @@ export class GremioDatabase extends Dexie {
   attachments!: EntityTable<Attachment, 'id'>;
   auditLogs!: EntityTable<AuditLog, 'id'>;
   settings!: EntityTable<Setting, 'key'>;
-  cloudSyncQueue!: EntityTable<CloudSyncQueueEntry, 'id'>;
-  updateAccountBalance!: (accountId: string) => Promise<void>;
-  updateAllAccountBalances!: () => Promise<void>;
-  recalculateAccountBalance!: (accountId: string) => Promise<number>;
-  private readonly remoteWriteKeys = new Set<string>();
 
   constructor() {
     super('GremioFinanceiroDB');
@@ -73,6 +52,7 @@ export class GremioDatabase extends Dexie {
       auditLogs: 'id, entityType, entityId, action, userId, createdAt',
       settings: 'key',
     });
+    // Keep the sync-era schema upgradeable, then remove only its pending-change queue.
     this.version(2).stores({
       users: 'id, email, role, isActive',
       members: 'id, rank, name, ordem, status, joinedAt',
@@ -87,9 +67,23 @@ export class GremioDatabase extends Dexie {
       settings: 'key',
       cloudSyncQueue: 'id, localTable, action, key',
     });
+    this.version(3).stores({
+      users: 'id, email, role, isActive',
+      members: 'id, rank, name, ordem, status, joinedAt',
+      accounts: 'id, name, type, isActive',
+      categories: 'id, name, type, isActive',
+      entries: 'id, date, accountId, categoryId, createdById, amount',
+      expenses: 'id, date, accountId, categoryId, createdById, amount',
+      transfers: 'id, date, fromAccountId, toAccountId, createdById, amount',
+      memberPayments: 'id, memberId, date, referenceMonth, recordedById',
+      attachments: 'id, entityType, entityId, uploadedById',
+      auditLogs: 'id, entityType, entityId, action, userId, createdAt',
+      settings: 'key',
+      cloudSyncQueue: null,
+    });
 
     // Helper to convert to plain object for audit log
-    const toPlain = (obj: object): Record<string, unknown> => JSON.parse(JSON.stringify(obj));
+    const toPlain = (obj: Record<string, unknown>): Record<string, unknown> => JSON.parse(JSON.stringify(obj));
 
     // Hooks para auditoria automática
     this.entries.hook('creating', (primKey, obj, trans) => {
@@ -178,19 +172,6 @@ export class GremioDatabase extends Dexie {
     newData: Record<string, unknown> | undefined,
     trans: any
   ) {
-    const tableByEntity: Partial<Record<AuditLog['entityType'], string>> = {
-      ENTRY: 'entries',
-      EXPENSE: 'expenses',
-      TRANSFER: 'transfers',
-      MEMBER: 'members',
-      MEMBER_PAYMENT: 'memberPayments',
-      ACCOUNT: 'accounts',
-      CATEGORY: 'categories',
-      USER: 'users',
-    };
-    const localTable = tableByEntity[entityType];
-    if (localTable && this.isRemoteWrite(localTable, entityId)) return;
-
     const toPlainObject = (obj: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
       if (!obj) return undefined;
       return JSON.parse(JSON.stringify(obj));
@@ -214,32 +195,9 @@ export class GremioDatabase extends Dexie {
   private getCurrentUserId(): string {
     return CURRENT_USER.id;
   }
-
-  isRemoteWrite(tableName: string, recordId: string): boolean {
-    return this.remoteWriteKeys.has(`${tableName}:${recordId}`);
-  }
-
-  async applyRemoteWrite<T>(tableName: string, recordId: string, write: () => Promise<T>): Promise<T> {
-    const key = `${tableName}:${recordId}`;
-    this.remoteWriteKeys.add(key);
-    try {
-      return await write();
-    } finally {
-      this.remoteWriteKeys.delete(key);
-    }
-  }
 }
 
 export const db = new GremioDatabase();
-
-registerCloudSyncHooks(db);
-
-export async function initializeSharedDatabase(): Promise<void> {
-  await initializeCloudData(db);
-  await seedDatabase();
-  await migrateMemberPaymentEntries();
-  await startCloudSync(db);
-}
 
 // Attach helper functions to db instance
 db.updateAccountBalance = updateAccountBalance;
@@ -494,25 +452,8 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
 
 // ===== SEED DATA =====
 export async function seedDatabase() {
-  const [userCount, accountCount] = await Promise.all([
-    db.users.count(),
-    db.accounts.count(),
-  ]);
-  if (accountCount > 0) {
-    if (userCount === 0) {
-      const now = new Date().toISOString();
-      await db.users.add({
-        id: 'admin-001',
-        email: 'admin@gremio.local',
-        passwordHash: 'dev-admin-hash',
-        name: 'Administrador do Sistema',
-        role: 'ADMIN',
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
+  const userCount = await db.users.count();
+  if (userCount > 0) {
     // Migração leve: contas antigas sem initialBalance.
     const accounts = await db.accounts.toArray();
     const legacy = accounts.filter(a => (a as any).initialBalance === undefined);
@@ -530,18 +471,16 @@ export async function seedDatabase() {
   const now = new Date().toISOString();
 
   // Admin user
-  if (userCount === 0) {
-    await db.users.add({
-      id: 'admin-001',
-      email: 'admin@gremio.local',
-      passwordHash: 'dev-admin-hash',
-      name: 'Administrador do Sistema',
-      role: 'ADMIN',
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  await db.users.add({
+    id: 'admin-001',
+    email: 'admin@gremio.local',
+    passwordHash: 'dev-admin-hash', // Gremio@2026!Admin
+    name: 'Administrador do Sistema',
+    role: 'ADMIN',
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  });
 
   // Contas iniciais
   await db.accounts.bulkAdd([
@@ -768,5 +707,4 @@ export async function importBackup(data: BackupData): Promise<void> {
       db.settings.bulkAdd(data.settings),
     ]);
   });
-  await replaceCloudDataWithLocal(db);
 }

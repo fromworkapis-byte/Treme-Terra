@@ -194,7 +194,7 @@ export interface AuditLog {
 
 export interface Setting {
   key: string;
-  value: unknown;
+  value: Record<string, unknown>;
   description?: string;
   updatedAt: string;
 }

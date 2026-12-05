@@ -90,7 +90,7 @@ Sistema completo de gestão financeira para controle do grêmio militar, com das
 | **Charts** | Recharts |
 | **Forms** | React Hook Form + Zod |
 | **State/Data** | TanStack Query (React Query) |
-| **Database** | Supabase compartilhado + Dexie.js (cópia local) |
+| **Database** | Dexie.js (IndexedDB) - Local no navegador |
 | **Auth** | JWT simulado + localStorage |
 | **PDF** | @react-pdf/renderer |
 | **Excel** | exceljs |
@@ -141,21 +141,6 @@ npm run build
 # 3. Deploy da pasta dist/
 # Usar GitHub Actions ou fazer manualmente
 ```
-
-### Configurar Supabase sem login
-
-1. No Supabase, abra **SQL Editor**, cole o arquivo `supabase/schema.sql` e execute.
-2. Na Vercel, abra **Settings → Environment Variables** e adicione:
-   - `VITE_SUPABASE_URL`: URL do projeto, em **Supabase → Project Settings → API**.
-   - `VITE_SUPABASE_ANON_KEY`: chave **publishable/anon** do mesmo projeto.
-3. Marque os ambientes usados (**Production**, **Preview** e/ou **Development**) e faça um novo deploy.
-4. Abra o site e aguarde a confirmação de conexão antes de usar em outro dispositivo.
-
-Para desenvolvimento local, copie `.env.example` para `.env.local` e preencha os mesmos valores. A chave publishable/anon é pública; **não use `service_role` no frontend**.
-
-> **Atenção:** este modo não tem autenticação. Qualquer pessoa com acesso ao site pode ler, alterar e apagar os dados financeiros, os integrantes, os anexos e os registros de auditoria. Não use para dados que precisem permanecer privados.
-
-Na primeira conexão, os dados locais e os dados do Supabase são combinados por identificador; se o mesmo registro existir nos dois lados, vence o mais recente por `updatedAt`. Faça backup antes da primeira conexão. Um arquivo JSON de backup precisa ser restaurado no app para entrar na sincronização.
 
 ---
 
@@ -213,12 +198,12 @@ gremio-financeiro/
 
 ---
 
-## 💾 Banco de Dados (Supabase e IndexedDB)
+## 💾 Banco de Dados (IndexedDB)
 
-O Supabase guarda os dados compartilhados entre dispositivos. **Dexie.js/IndexedDB** mantém um cache local e uma fila de sincronização para alterações feitas enquanto a conexão cai. O app precisa de internet para iniciar; confirme a mensagem de status antes de fechar depois de uma falha de rede.
+O sistema usa **Dexie.js** sobre **IndexedDB** - banco de dados nativo do navegador.
 
 ### Tabelas Principais
-- `users` - Identidade local simulada (não é sincronizada)
+- `users` - Usuários do sistema
 - `members` - Integrantes do efetivo
 - `accounts` - Contas financeiras
 - `categories` - Categorias (entrada/despesa)
@@ -231,9 +216,9 @@ O Supabase guarda os dados compartilhados entre dispositivos. **Dexie.js/Indexed
 - `settings` - Configurações
 
 ### Persistência
-- Dados financeiros compartilhados no Supabase
-- Cache local no navegador e fila persistente de alterações
-- Atualizações do Supabase aparecem em tempo real nos outros dispositivos
+- Dados salvos **localmente no navegador**
+- Funciona **offline**
+- Sem necessidade de servidor backend
 - Backup/Restore via JSON
 
 ---
