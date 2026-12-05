@@ -22,9 +22,24 @@ import type {
 } from '../types';
 import { CURRENT_USER } from '../lib/currentUser';
 import type { BillingSettings } from '../lib/billing';
+import {
+  initializeCloudData,
+  registerCloudSyncHooks,
+  startCloudSync,
+} from './cloudSync';
+
+export interface CloudSyncQueueEntry {
+  id: string;
+  localTable: string;
+  remoteTable: string;
+  action: 'upsert' | 'delete';
+  key: string;
+  row?: Record<string, unknown>;
+  revision: string;
+}
 
 // ===== DATABASE CLASS =====
-class GremioDatabase extends Dexie {
+export class GremioDatabase extends Dexie {
   users!: EntityTable<User, 'id'>;
   members!: EntityTable<Member, 'id'>;
   accounts!: EntityTable<Account, 'id'>;
@@ -36,6 +51,11 @@ class GremioDatabase extends Dexie {
   attachments!: EntityTable<Attachment, 'id'>;
   auditLogs!: EntityTable<AuditLog, 'id'>;
   settings!: EntityTable<Setting, 'key'>;
+  cloudSyncQueue!: EntityTable<CloudSyncQueueEntry, 'id'>;
+  updateAccountBalance!: (accountId: string) => Promise<void>;
+  updateAllAccountBalances!: () => Promise<void>;
+  recalculateAccountBalance!: (accountId: string) => Promise<number>;
+  private readonly remoteWriteKeys = new Set<string>();
 
   constructor() {
     super('GremioFinanceiroDB');
@@ -80,6 +100,20 @@ class GremioDatabase extends Dexie {
       auditLogs: 'id, entityType, entityId, action, userId, createdAt',
       settings: 'key',
       cloudSyncQueue: null,
+    });
+    this.version(4).stores({
+      users: 'id, email, role, isActive',
+      members: 'id, rank, name, ordem, status, joinedAt',
+      accounts: 'id, name, type, isActive',
+      categories: 'id, name, type, isActive',
+      entries: 'id, date, accountId, categoryId, createdById, amount',
+      expenses: 'id, date, accountId, categoryId, createdById, amount',
+      transfers: 'id, date, fromAccountId, toAccountId, createdById, amount',
+      memberPayments: 'id, memberId, date, referenceMonth, recordedById',
+      attachments: 'id, entityType, entityId, uploadedById',
+      auditLogs: 'id, entityType, entityId, action, userId, createdAt',
+      settings: 'key',
+      cloudSyncQueue: 'id, localTable, action, key',
     });
 
     // Helper to convert to plain object for audit log
@@ -172,6 +206,19 @@ class GremioDatabase extends Dexie {
     newData: Record<string, unknown> | undefined,
     trans: any
   ) {
+    const tableByEntity: Partial<Record<AuditLog['entityType'], string>> = {
+      ENTRY: 'entries',
+      EXPENSE: 'expenses',
+      TRANSFER: 'transfers',
+      MEMBER: 'members',
+      MEMBER_PAYMENT: 'memberPayments',
+      ACCOUNT: 'accounts',
+      CATEGORY: 'categories',
+      USER: 'users',
+    };
+    const localTable = tableByEntity[entityType];
+    if (localTable && this.isRemoteWrite(localTable, entityId)) return;
+
     const toPlainObject = (obj: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
       if (!obj) return undefined;
       return JSON.parse(JSON.stringify(obj));
@@ -195,9 +242,32 @@ class GremioDatabase extends Dexie {
   private getCurrentUserId(): string {
     return CURRENT_USER.id;
   }
+
+  isRemoteWrite(tableName: string, recordId: string): boolean {
+    return this.remoteWriteKeys.has(`${tableName}:${recordId}`);
+  }
+
+  async applyRemoteWrite<T>(tableName: string, recordId: string, write: () => Promise<T>): Promise<T> {
+    const key = `${tableName}:${recordId}`;
+    this.remoteWriteKeys.add(key);
+    try {
+      return await write();
+    } finally {
+      this.remoteWriteKeys.delete(key);
+    }
+  }
 }
 
 export const db = new GremioDatabase();
+
+registerCloudSyncHooks(db);
+
+export async function initializeSharedDatabase(): Promise<void> {
+  await initializeCloudData(db);
+  await seedDatabase();
+  await migrateMemberPaymentEntries();
+  await startCloudSync(db);
+}
 
 // Attach helper functions to db instance
 db.updateAccountBalance = updateAccountBalance;

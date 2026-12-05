@@ -35,6 +35,7 @@
     "dexie": "^4.4.7",
     "exceljs": "^4.4.0",
     "file-saver": "^2.0.5",
+    "firebase": "^13.4.0",
     "lucide-react": "^1.80.0",
     "postcss": "^8.5.33",
     "qrcode": "^1.5.4",
