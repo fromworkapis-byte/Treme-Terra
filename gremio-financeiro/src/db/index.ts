@@ -267,11 +267,16 @@ export async function initializeLocalDatabase(): Promise<void> {
   await migrateMemberPaymentEntries();
   await applyBalanceRepair2026_12();
   await repairOrphanedMovements();
+  await applyBalanceRepair2026_12(true);
 }
 
 export async function startSharedSync(): Promise<void> {
   await initializeCloudData(db);
   await startCloudSync(db);
+  // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
+  await applyBalanceRepair2026_12(true).catch((error) => {
+    console.error('Erro ao reaplicar correção de saldo:', error);
+  });
 }
 
 export async function initializeSharedDatabase(): Promise<void> {
@@ -545,44 +550,66 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * ou pela única conta ativa).
  */
 async function applyBalanceRepair2026_12(): Promise<void> {
-  const flag = await db.settings.get('balanceRepair2026_12_v3');
-  if ((flag?.value as { done?: boolean } | undefined)?.done) return;
+  const flag = await db.settings.get('balanceRepair2026_12_v5');
+  const alreadyDone = (flag?.value as { done?: boolean } | undefined)?.done === true;
 
   const accounts = await db.accounts.toArray();
-  const nubankPix =
+  const now = new Date().toISOString();
+  let nubankPix =
     accounts.find(account => account.id === '996f0fe0-503d-4afa-9dbf-762e133d100f')
     || accounts.find(account => account.isActive && account.type === 'PIX' && account.name.toLowerCase().includes('nubank'))
     || accounts.find(account => account.type === 'PIX' && account.name.toLowerCase().includes('nubank'));
 
-  if (!nubankPix) {
-    await db.settings.put({
-      key: 'balanceRepair2026_12_v3',
-      value: { done: true, skipped: true },
-      description: 'Ajuste de saldo inicial (dez/2026)',
-      updatedAt: new Date().toISOString(),
-    });
+  const allEntries = await db.entries.toArray();
+  const hasOrphanAccPix = allEntries.some(entry => entry.accountId === 'acc-pix');
+  const looksBroken =
+    hasOrphanAccPix
+    || (nubankPix ? (!nubankPix.isActive || nubankPix.initialBalance === 36000) : false)
+    || accounts.some(a => a.id === 'acc-bank' && !a.isActive);
+
+  if (alreadyDone && !looksBroken) return;
+
+  // Se não há sinal do cenário quebrado, não força nada.
+  if (!looksBroken && !hasOrphanAccPix && nubankPix) {
+    await db.settings.put({ key: 'balanceRepair2026_12_v5', value: { done: true, skipped: true }, description: 'Ajuste de saldo inicial (dez/2026)', updatedAt: now });
     return;
   }
 
-  const now = new Date().toISOString();
-  const entries = await db.entries.toArray();
-  const orphanNovEntries = entries.filter(
-    entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'),
-  );
-  const orphanDecEntries = entries.filter(
-    entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'),
-  );
-  const orphanOtherEntries = entries.filter(
-    entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'),
-  );
+  // Se a conta sumiu mas os lançamentos dela existem, recria.
+  if (!nubankPix) {
+    const expenses = await db.expenses.toArray();
+    const hasKnownMovements = allEntries.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+      || expenses.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+      || hasOrphanAccPix;
+    if (hasKnownMovements) {
+      const recreated: Account = {
+        id: '996f0fe0-503d-4afa-9dbf-762e133d100f',
+        name: 'Nubank',
+        type: 'PIX',
+        initialBalance: 5215,
+        balance: 0,
+        isActive: true,
+        description: 'Conta Nubank (PIX)',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.accounts.put(recreated);
+      nubankPix = recreated;
+    }
+  }
+
+  if (!nubankPix) {
+    await db.settings.put({ key: 'balanceRepair2026_12_v5', value: { done: true, skipped: true }, description: 'Ajuste de saldo inicial (dez/2026)', updatedAt: now });
+    return;
+  }
+
+  const orphanNovEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'));
+  const orphanDecEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'));
+  const orphanOtherEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'));
 
   await db.transaction('rw', db.accounts, db.entries, db.memberPayments, db.settings, async () => {
     // Garante que a conta real aparece e tem o saldo inicial informado (R$ 52,15; novembro já incluso).
-    await db.accounts.update(nubankPix.id, {
-      isActive: true,
-      initialBalance: 5215,
-      updatedAt: now,
-    });
+    await db.accounts.update(nubankPix!.id, { isActive: true, initialBalance: 5215, updatedAt: now });
 
     // Mantém a conta bancária visível, mas sem valor duplicado.
     const accBank = await db.accounts.get('acc-bank');
@@ -592,6 +619,18 @@ async function applyBalanceRepair2026_12(): Promise<void> {
         isActive: true,
         initialBalance: hasMovements ? (accBank.initialBalance ?? 0) : 0,
         balance: hasMovements ? (accBank.balance ?? 0) : 0,
+        updatedAt: now,
+      });
+    } else {
+      await db.accounts.put({
+        id: 'acc-bank',
+        name: 'Nubank (conta)',
+        type: 'BANK',
+        initialBalance: 0,
+        balance: 0,
+        isActive: true,
+        description: 'Conta corrente do grêmio',
+        createdAt: now,
         updatedAt: now,
       });
     }
@@ -605,15 +644,10 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
     // Mensalidades de dezembro (e outras) presas na conta PIX antiga vão para a conta real.
     for (const entry of [...orphanDecEntries, ...orphanOtherEntries]) {
-      await db.entries.update(entry.id, { accountId: nubankPix.id, updatedAt: now });
+      await db.entries.update(entry.id, { accountId: nubankPix!.id, updatedAt: now });
     }
 
-    await db.settings.put({
-      key: 'balanceRepair2026_12_v3',
-      value: { done: true },
-      description: 'Ajuste de saldo inicial (dez/2026)',
-      updatedAt: now,
-    });
+    await db.settings.put({ key: 'balanceRepair2026_12_v5', value: { done: true }, description: 'Ajuste de saldo inicial (dez/2026)', updatedAt: now });
   });
 
   await updateAllAccountBalances();

@@ -67,10 +67,14 @@ function AppRoutes() {
 
         if (!cloudSyncStarted) {
           cloudSyncStarted = true;
-          void startSharedSync().catch((error) => {
-            cloudSyncStarted = false;
-            console.error('Erro ao sincronizar com Firebase:', error);
-          });
+          void startSharedSync()
+            .then(() => {
+              void queryClient.invalidateQueries();
+            })
+            .catch((error) => {
+              cloudSyncStarted = false;
+              console.error('Erro ao sincronizar com Firebase:', error);
+            });
         }
       } catch (error) {
         databaseInitialization = undefined;
