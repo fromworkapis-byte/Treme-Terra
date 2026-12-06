@@ -264,9 +264,17 @@ registerCloudSyncHooks(db);
 
 export async function initializeLocalDatabase(): Promise<void> {
   await seedDatabase();
-  await migrateMemberPaymentEntries();
+  try {
+    await migrateMemberPaymentEntries();
+  } catch (error) {
+    console.error('Erro na migração de mensalidades:', error);
+  }
   await ensureBalanceRepair();
-  await repairOrphanedMovements();
+  try {
+    await repairOrphanedMovements();
+  } catch (error) {
+    console.error('Erro ao reparar movimentações órfãs:', error);
+  }
 }
 
 export async function ensureBalanceRepair(): Promise<void> {
@@ -276,10 +284,19 @@ export async function ensureBalanceRepair(): Promise<void> {
 }
 
 export async function startSharedSync(): Promise<void> {
-  await initializeCloudData(db);
-  await startCloudSync(db);
-  // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
-  await ensureBalanceRepair();
+  try {
+    await initializeCloudData(db);
+    await startCloudSync(db);
+    // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
+    await ensureBalanceRepair();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erro ao conectar ao banco compartilhado.';
+    const { getCloudSyncStatus, reportCloudSyncError } = await import('./cloudSync');
+    if (getCloudSyncStatus().state !== 'error') {
+      reportCloudSyncError(`Falha ao conectar: ${message}`);
+    }
+    console.error('Erro ao sincronizar com Firebase:', error);
+  }
 }
 
 export async function initializeSharedDatabase(): Promise<void> {

@@ -45,6 +45,10 @@ function setStatus(next: SyncStatus): void {
 
 export function getCloudSyncStatus(): SyncStatus { return status; }
 
+export function reportCloudSyncError(message: string): void {
+  setStatus({ state: 'error', message });
+}
+
 export function subscribeCloudSyncStatus(listener: (next: SyncStatus) => void): () => void {
   listeners.add(listener);
   listener(status);
