@@ -61,13 +61,13 @@ export function PaymentHistoryPanel({ payments, members }: PaymentHistoryPanelPr
   return (
     <>
       {/* Tabela completa em telas maiores */}
-      <div className="hidden overflow-y-auto rounded-lg border border-surface-border md:block md:max-h-[560px]">
-        <Table className="w-full table-fixed text-xs">
+      <div className="hidden overflow-auto rounded-lg border border-surface-border md:block md:max-h-[560px]">
+        <Table className="w-max min-w-full text-sm">
           <TableHeader>
             <TableRow>
-              <TableHead className="sticky left-0 z-20 w-[180px] bg-surface-1 px-2 py-2">Integrante</TableHead>
+              <TableHead className="sticky left-0 z-20 min-w-[220px] bg-surface-1 px-3 py-3">Integrante</TableHead>
               {months.map(month => (
-                <TableHead key={month} className="px-1 py-2 text-center whitespace-nowrap">
+                <TableHead key={month} className="min-w-[96px] px-3 py-3 text-center whitespace-nowrap">
                   {monthLabel(month)}
                 </TableHead>
               ))}
@@ -76,7 +76,7 @@ export function PaymentHistoryPanel({ payments, members }: PaymentHistoryPanelPr
           <TableBody>
             {sortedMembers.map(member => (
               <TableRow key={member.id}>
-                <TableCell className="sticky left-0 z-10 bg-surface-1 px-2 py-2">
+                <TableCell className="sticky left-0 z-10 min-w-[220px] bg-surface-1 px-3 py-2.5">
                   <div className="flex min-w-0 flex-col leading-tight">
                     <span className="truncate font-medium" title={member.name}>{member.name}</span>
                     <span className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</span>
@@ -85,11 +85,11 @@ export function PaymentHistoryPanel({ payments, members }: PaymentHistoryPanelPr
                 {months.map(month => {
                   const amount = paymentMap.get(`${month}::${member.id}`);
                   return (
-                    <TableCell key={`${member.id}-${month}`} className="px-1 py-2 text-center font-mono whitespace-nowrap">
+                    <TableCell key={`${member.id}-${month}`} className="px-3 py-2.5 text-center font-mono whitespace-nowrap">
                       {amount ? (
                         <span className="font-medium text-success">{formatBRL(amount)}</span>
                       ) : (
-                        <span className="text-text-muted">-</span>
+                        <span className="text-text-muted">—</span>
                       )}
                     </TableCell>
                   );

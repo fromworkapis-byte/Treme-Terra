@@ -96,56 +96,54 @@ export function PublicPanel() {
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-          <Card>
-            <CardHeader className="gap-2">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <AlertCircle className="h-5 w-5 text-danger" />
-                Faltam pagar ({pending.length})
-              </CardTitle>
-              <CardDescription>
-                Integrantes ativos sem pagamento registrado em {monthTitle(monthYear)}.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {paymentsLoading ? (
-                <p className="py-6 text-center text-sm text-text-muted">Carregando...</p>
-              ) : pending.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  Todos os integrantes estão em dia neste mês.
-                </div>
-              ) : (
-                <ul className="max-h-[420px] divide-y divide-border/60 overflow-y-auto">
-                  {pending.map(status => (
-                    <li key={status.member.id} className="flex items-center justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-text-primary" title={status.member.name}>
-                          {status.member.name}
-                        </p>
-                        <p className="text-xs text-text-muted">{militaryRankLabel(status.member.rank)}</p>
-                      </div>
-                      <Badge variant="danger" className="shrink-0">Pendente</Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
+        <Card>
+          <CardHeader className="gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <AlertCircle className="h-5 w-5 text-danger" />
+              Faltam pagar ({pending.length})
+            </CardTitle>
+            <CardDescription>
+              Integrantes ativos sem pagamento registrado em {monthTitle(monthYear)}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {paymentsLoading ? (
+              <p className="py-6 text-center text-sm text-text-muted">Carregando...</p>
+            ) : pending.length === 0 ? (
+              <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                Todos os integrantes est?o em dia neste m?s.
+              </div>
+            ) : (
+              <ul className="grid max-h-[320px] grid-cols-1 gap-x-6 divide-y divide-border/60 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+                {pending.map(status => (
+                  <li key={status.member.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-text-primary" title={status.member.name}>
+                        {status.member.name}
+                      </p>
+                      <p className="text-xs text-text-muted">{militaryRankLabel(status.member.rank)}</p>
+                    </div>
+                    <Badge variant="danger" className="shrink-0">Pendente</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
 
-          <Card>
-            <CardHeader className="gap-1">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Users className="h-5 w-5 text-info" />
-                Histórico mensal
-              </CardTitle>
-              <CardDescription>Valor pago por integrante em cada mês.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <PaymentHistoryPanel payments={payments || []} members={members || []} />
-            </CardContent>
-          </Card>
-        </div>
+        <Card>
+          <CardHeader className="gap-1">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Users className="h-5 w-5 text-info" />
+              Hist?rico mensal
+            </CardTitle>
+            <CardDescription>Valor pago por integrante em cada m?s. No computador, role a tabela para o lado para ver todos os meses.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <PaymentHistoryPanel payments={payments || []} members={members || []} />
+          </CardContent>
+        </Card>
 
         <p className="pb-4 text-center text-xs text-text-muted">
           Dados oficiais do grêmio. Este painel é somente para consulta e não permite alterações.
