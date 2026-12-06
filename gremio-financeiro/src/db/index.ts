@@ -613,14 +613,14 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   const accBank = accounts.find(a => a.id === 'acc-bank');
   const hasNovLeak = orphanNovEntries.length > 0;
+  const knownBrokenInitial = nubankPix.id === '996f0fe0-503d-4afa-9dbf-762e133d100f'
+    && (nubankPix.initialBalance === 36000 || nubankPix.initialBalance === 8000 || nubankPix.initialBalance === 5000);
   const looksBroken =
     hasOrphanAccPix
     || hasNovLeak
     || !nubankPix.isActive
-    || nubankPix.initialBalance !== 5215
-    || !accBank
-    || !accBank.isActive
-    || (accBank.initialBalance ?? 0) !== 0;
+    || knownBrokenInitial
+    || (nubankPix.id === '996f0fe0-503d-4afa-9dbf-762e133d100f' && (!accBank || !accBank.isActive || (accBank.initialBalance ?? 0) !== 0));
 
   if (!looksBroken) return;
 
