@@ -285,10 +285,21 @@ export async function ensureBalanceRepair(): Promise<void> {
 
 export async function startSharedSync(): Promise<void> {
   try {
-    await initializeCloudData(db);
-    await startCloudSync(db);
-    // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
-    await ensureBalanceRepair();
+    const timeout = new Promise<never>((_, reject) => {
+      window.setTimeout(() => {
+        reject(new Error('Tempo esgotado ao conectar no Firebase. Verifique se o Firestore Database foi criado e se as regras foram publicadas.'));
+      }, 15000);
+    });
+
+    await Promise.race([
+      (async () => {
+        await initializeCloudData(db);
+        await startCloudSync(db);
+        // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
+        await ensureBalanceRepair();
+      })(),
+      timeout,
+    ]);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro ao conectar ao banco compartilhado.';
     const { getCloudSyncStatus, reportCloudSyncError } = await import('./cloudSync');
