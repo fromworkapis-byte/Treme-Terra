@@ -586,13 +586,36 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   if (!nubankPix) return;
 
-  const orphanNovEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'));
-  const orphanDecEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'));
-  const orphanOtherEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'));
+  // IDs das mensalidades de nov/2026 que vieram da conta PIX antiga (acc-pix).
+  // Novembro já está incluído no saldo inicial de R$ 52,15, então não podem somar de novo.
+  const NOV_ACC_PIX_ENTRY_IDS = new Set([
+    '98a01851-df2d-4f20-89c5-00ec5a87b7d8',
+    '87bd983e-6a27-42cc-aebc-b3ad294592ee',
+    '6b8bd06e-ccf1-4a0b-847f-e45b0231a905',
+    '33667f39-6f51-4bd5-8998-3822fa29f2f0',
+  ]);
+
+  const orphanNovEntries = allEntries.filter(
+    entry =>
+      (entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'))
+      || NOV_ACC_PIX_ENTRY_IDS.has(entry.id),
+  );
+  const orphanDecEntries = allEntries.filter(
+    entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-') && !NOV_ACC_PIX_ENTRY_IDS.has(entry.id),
+  );
+  const orphanOtherEntries = allEntries.filter(
+    entry =>
+      entry.accountId === 'acc-pix'
+      && !entry.date.startsWith('2026-11-')
+      && !entry.date.startsWith('2026-12-')
+      && !NOV_ACC_PIX_ENTRY_IDS.has(entry.id),
+  );
 
   const accBank = accounts.find(a => a.id === 'acc-bank');
+  const hasNovLeak = orphanNovEntries.length > 0;
   const looksBroken =
     hasOrphanAccPix
+    || hasNovLeak
     || !nubankPix.isActive
     || nubankPix.initialBalance !== 5215
     || !accBank
@@ -601,18 +624,19 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   if (!looksBroken) return;
 
+  const accBankRow = await db.accounts.get('acc-bank');
+  const accBankHasMovements = accBankRow ? await hasAccountMovements('acc-bank') : false;
+
   await db.transaction('rw', db.accounts, db.entries, db.memberPayments, db.settings, async () => {
     // Garante que a conta real aparece e tem o saldo inicial informado (R$ 52,15; novembro já incluso).
     await db.accounts.update(nubankPix!.id, { isActive: true, initialBalance: 5215, updatedAt: now });
 
     // Mantém a conta bancária visível, mas sem valor duplicado.
-    const accBank = await db.accounts.get('acc-bank');
-    if (accBank) {
-      const hasMovements = await hasAccountMovements('acc-bank');
+    if (accBankRow) {
       await db.accounts.update('acc-bank', {
         isActive: true,
-        initialBalance: hasMovements ? (accBank.initialBalance ?? 0) : 0,
-        balance: hasMovements ? (accBank.balance ?? 0) : 0,
+        initialBalance: accBankHasMovements ? (accBankRow.initialBalance ?? 0) : 0,
+        balance: accBankHasMovements ? (accBankRow.balance ?? 0) : 0,
         updatedAt: now,
       });
     } else {
