@@ -265,18 +265,21 @@ registerCloudSyncHooks(db);
 export async function initializeLocalDatabase(): Promise<void> {
   await seedDatabase();
   await migrateMemberPaymentEntries();
-  await applyBalanceRepair2026_12();
+  await ensureBalanceRepair();
   await repairOrphanedMovements();
-  await applyBalanceRepair2026_12(true);
+}
+
+export async function ensureBalanceRepair(): Promise<void> {
+  await applyBalanceRepair2026_12().catch((error) => {
+    console.error('Erro ao aplicar correção de saldo:', error);
+  });
 }
 
 export async function startSharedSync(): Promise<void> {
   await initializeCloudData(db);
   await startCloudSync(db);
   // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
-  await applyBalanceRepair2026_12(true).catch((error) => {
-    console.error('Erro ao reaplicar correção de saldo:', error);
-  });
+  await ensureBalanceRepair();
 }
 
 export async function initializeSharedDatabase(): Promise<void> {
@@ -550,9 +553,6 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * ou pela única conta ativa).
  */
 async function applyBalanceRepair2026_12(): Promise<void> {
-  const flag = await db.settings.get('balanceRepair2026_12_v5');
-  const alreadyDone = (flag?.value as { done?: boolean } | undefined)?.done === true;
-
   const accounts = await db.accounts.toArray();
   const now = new Date().toISOString();
   let nubankPix =
@@ -562,46 +562,36 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   const allEntries = await db.entries.toArray();
   const hasOrphanAccPix = allEntries.some(entry => entry.accountId === 'acc-pix');
+  const hasKnownPixMovement =
+    allEntries.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+    || (await db.expenses.toArray()).some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+    || hasOrphanAccPix;
+
+  if (!nubankPix && hasKnownPixMovement) {
+    const recreated: Account = {
+      id: '996f0fe0-503d-4afa-9dbf-762e133d100f',
+      name: 'Nubank',
+      type: 'PIX',
+      initialBalance: 5215,
+      balance: 0,
+      isActive: true,
+      description: 'Conta Nubank (PIX)',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.accounts.put(recreated);
+    nubankPix = recreated;
+  }
+
+  if (!nubankPix) return;
+
   const looksBroken =
     hasOrphanAccPix
-    || (nubankPix ? (!nubankPix.isActive || nubankPix.initialBalance === 36000) : false)
+    || !nubankPix.isActive
+    || nubankPix.initialBalance !== 5215
     || accounts.some(a => a.id === 'acc-bank' && !a.isActive);
 
-  if (alreadyDone && !looksBroken) return;
-
-  // Se não há sinal do cenário quebrado, não força nada.
-  if (!looksBroken && !hasOrphanAccPix && nubankPix) {
-    await db.settings.put({ key: 'balanceRepair2026_12_v5', value: { done: true, skipped: true }, description: 'Ajuste de saldo inicial (dez/2026)', updatedAt: now });
-    return;
-  }
-
-  // Se a conta sumiu mas os lançamentos dela existem, recria.
-  if (!nubankPix) {
-    const expenses = await db.expenses.toArray();
-    const hasKnownMovements = allEntries.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
-      || expenses.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
-      || hasOrphanAccPix;
-    if (hasKnownMovements) {
-      const recreated: Account = {
-        id: '996f0fe0-503d-4afa-9dbf-762e133d100f',
-        name: 'Nubank',
-        type: 'PIX',
-        initialBalance: 5215,
-        balance: 0,
-        isActive: true,
-        description: 'Conta Nubank (PIX)',
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.accounts.put(recreated);
-      nubankPix = recreated;
-    }
-  }
-
-  if (!nubankPix) {
-    await db.settings.put({ key: 'balanceRepair2026_12_v5', value: { done: true, skipped: true }, description: 'Ajuste de saldo inicial (dez/2026)', updatedAt: now });
-    return;
-  }
+  if (!looksBroken) return;
 
   const orphanNovEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'));
   const orphanDecEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'));
