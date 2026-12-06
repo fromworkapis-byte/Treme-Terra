@@ -198,28 +198,50 @@ export async function initializeCloudData(db: GremioDatabase): Promise<void> {
   const cloudSnapshot = await readCloudSnapshot();
   const hasCloudData = Array.from(cloudSnapshot.values()).some(rows => rows.length > 0);
 
-  if (hasCloudData) {
-    const queuedChanges = await db.cloudSyncQueue.toArray();
-    const pendingDeletes = new Set(queuedChanges.filter(change => change.action === 'delete').map(change => `${change.localTable}:${change.key}`));
+  const queuedChanges = await db.cloudSyncQueue.toArray();
+  const pendingDeletes = new Set(queuedChanges.filter(change => change.action === 'delete').map(change => `${change.localTable}:${change.key}`));
 
-    for (const table of SYNC_TABLES) {
-      const localRows = (await db.table(table.local).toArray() as CloudRow[]).filter(row => shouldSyncRow(table, row));
-      const cloudRows = cloudSnapshot.get(table.local) || [];
-      const merged = new Map<string, CloudRow>();
-      localRows.forEach(row => merged.set(getRowKey(table, row), row));
-      cloudRows.forEach(row => {
-        const key = getRowKey(table, row);
-        if (pendingDeletes.has(`${table.local}:${key}`)) return;
-        const localRow = merged.get(key);
-        merged.set(key, localRow ? chooseNewest(localRow, row) : row);
-      });
+  for (const table of SYNC_TABLES) {
+    const localRows = (await db.table(table.local).toArray() as CloudRow[]).filter(row => shouldSyncRow(table, row));
+    const cloudRows = cloudSnapshot.get(table.local) || [];
+    const localByKey = new Map(localRows.map(row => [getRowKey(table, row), row] as const));
+    const cloudByKey = new Map(cloudRows.map(row => [getRowKey(table, row), row] as const));
+    const merged = new Map<string, CloudRow>();
 
-      const rows = Array.from(merged.values());
-      for (const row of rows) {
-        const key = getRowKey(table, row);
-        await db.applyRemoteWrite(table.local, key, () => db.table(table.local).put(row));
-      }
-      if (rows.length) await writeChanges(rows.map(row => ({ id: `${table.local}:${getRowKey(table, row)}`, localTable: table.local, remoteTable: table.remote, action: 'upsert' as const, key: getRowKey(table, row), row, revision: 'init' })));
+    localRows.forEach(row => merged.set(getRowKey(table, row), row));
+    cloudRows.forEach(row => {
+      const key = getRowKey(table, row);
+      if (pendingDeletes.has(`${table.local}:${key}`)) return;
+      const localRow = merged.get(key);
+      merged.set(key, localRow ? chooseNewest(localRow, row) : row);
+    });
+
+    const rows = Array.from(merged.values());
+    for (const row of rows) {
+      const key = getRowKey(table, row);
+      await db.applyRemoteWrite(table.local, key, () => db.table(table.local).put(row));
+    }
+
+    // Envia s? o que falta na nuvem ou o que ? mais novo localmente (evita estourar cota).
+    const toUpload = rows.filter(row => {
+      const key = getRowKey(table, row);
+      const localRow = localByKey.get(key);
+      const cloudRow = cloudByKey.get(key);
+      if (!localRow) return false;
+      if (!cloudRow) return true;
+      return getRowTimestamp(localRow) > getRowTimestamp(cloudRow);
+    });
+
+    if (toUpload.length) {
+      await writeChanges(toUpload.map(row => ({
+        id: `${table.local}:${getRowKey(table, row)}`,
+        localTable: table.local,
+        remoteTable: table.remote,
+        action: 'upsert' as const,
+        key: getRowKey(table, row),
+        row,
+        revision: 'init',
+      })));
     }
   }
 }
