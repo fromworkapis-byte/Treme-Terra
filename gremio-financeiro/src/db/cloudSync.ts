@@ -268,14 +268,8 @@ function startRealtime(db: GremioDatabase): Promise<void> {
 export async function startCloudSync(db: GremioDatabase): Promise<void> {
   if (!firestore) throw new Error('Firebase não está configurado.');
   await startRealtime(db);
-  for (const table of SYNC_TABLES) {
-    const rows = (await db.table(table.local).toArray() as CloudRow[]).filter(row => shouldSyncRow(table, row));
-    if (!rows.length) continue;
-    for (const row of rows) {
-      const key = getRowKey(table, row);
-      await setDoc(doc(firestore, table.remote, key), toDatabaseRow(row), { merge: false });
-    }
-  }
+  // Não reenviar todos os registros a cada abertura: isso estoura a cota do Firestore.
+  // A carga inicial/mesclagem fica em initializeCloudData; aqui só drenamos pendências locais.
   await drainPendingChanges(db);
 }
 
