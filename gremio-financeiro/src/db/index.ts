@@ -562,9 +562,10 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   const allEntries = await db.entries.toArray();
   const hasOrphanAccPix = allEntries.some(entry => entry.accountId === 'acc-pix');
+  const expenses = await db.expenses.toArray();
   const hasKnownPixMovement =
     allEntries.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
-    || (await db.expenses.toArray()).some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
+    || expenses.some(e => e.accountId === '996f0fe0-503d-4afa-9dbf-762e133d100f')
     || hasOrphanAccPix;
 
   if (!nubankPix && hasKnownPixMovement) {
@@ -585,17 +586,20 @@ async function applyBalanceRepair2026_12(): Promise<void> {
 
   if (!nubankPix) return;
 
+  const orphanNovEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'));
+  const orphanDecEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'));
+  const orphanOtherEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'));
+
+  const accBank = accounts.find(a => a.id === 'acc-bank');
   const looksBroken =
     hasOrphanAccPix
     || !nubankPix.isActive
     || nubankPix.initialBalance !== 5215
-    || accounts.some(a => a.id === 'acc-bank' && !a.isActive);
+    || !accBank
+    || !accBank.isActive
+    || (accBank.initialBalance ?? 0) !== 0;
 
   if (!looksBroken) return;
-
-  const orphanNovEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-11-'));
-  const orphanDecEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && entry.date.startsWith('2026-12-'));
-  const orphanOtherEntries = allEntries.filter(entry => entry.accountId === 'acc-pix' && !entry.date.startsWith('2026-11-') && !entry.date.startsWith('2026-12-'));
 
   await db.transaction('rw', db.accounts, db.entries, db.memberPayments, db.settings, async () => {
     // Garante que a conta real aparece e tem o saldo inicial informado (R$ 52,15; novembro já incluso).
