@@ -922,13 +922,17 @@ export interface AccountSummary {
  * Calcula o saldo de cada conta a partir do saldo inicial e das movimentações.
  * É a única fonte da verdade usada pelas telas, então o saldo exibido sempre
  * bate com: inicial + entradas − despesas + transferências recebidas − enviadas.
+ *
+ * Movimentações com data futura (ex.: compra no crédito com débito no próximo mês)
+ * ficam registradas, mas só entram no saldo a partir da data delas.
  */
 export function summarizeAccounts(
   accounts: Account[],
-  entries: Array<Pick<Entry, 'accountId' | 'amount'>>,
-  expenses: Array<Pick<Expense, 'accountId' | 'amount'>>,
-  transfers: Array<Pick<Transfer, 'fromAccountId' | 'toAccountId' | 'amount'>>,
+  entries: Array<Pick<Entry, 'accountId' | 'amount' | 'date'>>,
+  expenses: Array<Pick<Expense, 'accountId' | 'amount' | 'date'>>,
+  transfers: Array<Pick<Transfer, 'fromAccountId' | 'toAccountId' | 'amount' | 'date'>>,
 ): Map<string, AccountSummary> {
+  const today = new Date().toISOString().slice(0, 10);
   const summaries = new Map<string, AccountSummary>();
   for (const account of accounts) {
     const initialBalance = account.initialBalance ?? 0;
@@ -943,6 +947,7 @@ export function summarizeAccounts(
   }
 
   for (const entry of entries) {
+    if (entry.date > today) continue;
     const summary = summaries.get(entry.accountId);
     if (!summary) continue;
     summary.income += entry.amount;
@@ -950,6 +955,7 @@ export function summarizeAccounts(
   }
 
   for (const expense of expenses) {
+    if (expense.date > today) continue;
     const summary = summaries.get(expense.accountId);
     if (!summary) continue;
     summary.expense += expense.amount;
@@ -957,6 +963,7 @@ export function summarizeAccounts(
   }
 
   for (const transfer of transfers) {
+    if (transfer.date > today) continue;
     const outgoing = summaries.get(transfer.fromAccountId);
     if (outgoing) {
       outgoing.transferOut += transfer.amount;

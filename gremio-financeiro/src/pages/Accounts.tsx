@@ -292,12 +292,16 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
     const sorted = items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
     // Saldo exibido em cada linha = saldo logo após aquela movimentação.
+    // Movimentações com data futura (ex.: compra no crédito) ficam listadas,
+    // mas não entram no saldo até a data chegar.
+    const today = new Date().toISOString().slice(0, 10);
     let running = account.balance;
     return sorted.map(m => {
+      const isFuture = m.date > today;
       const signed = m.type === 'entry' || m.type === 'transfer_in' ? m.amount : -m.amount;
-      const balanceAfter = running;
-      running -= signed;
-      return { ...m, balanceAfter };
+      const balanceAfter = isFuture ? null : running;
+      if (!isFuture) running -= signed;
+      return { ...m, balanceAfter, isFuture };
     });
   }, [entries, expenses, allTransfers, account.id, account.balance]);
 
@@ -348,7 +352,7 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
                 </TableCell>
               </TableRow>
             ) : (
-              movements.map((m, index) => {
+              movements.map((m) => {
                 let amount = 0;
                 let typeLabel = '';
                 let typeColor = '';
@@ -372,15 +376,18 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
                 }
 
                 return (
-                  <TableRow key={`${m.type}-${m.id}`}>
-                    <TableCell className="text-text-secondary">{formatDateBR(m.date)}</TableCell>
+                  <TableRow key={`${m.type}-${m.id}`} className={m.isFuture ? 'opacity-70' : undefined}>
+                    <TableCell className="text-text-secondary">
+                      {formatDateBR(m.date)}
+                      {m.isFuture && <span className="ml-2 text-[11px] text-warning">(agendada)</span>}
+                    </TableCell>
                     <TableCell className="font-medium">{m.description}</TableCell>
                     <TableCell><span className={typeColor}>{typeLabel}</span></TableCell>
-                    <TableCell className="text-right font-mono font-medium {typeColor}">
+                    <TableCell className={`text-right font-mono font-medium ${typeColor}`}>
                       {['entry', 'transfer_in'].includes(m.type) ? '+' : '-'}{formatBRL(amount)}
                     </TableCell>
                     <TableCell className="font-mono text-text-secondary">
-                      {formatBRL(m.balanceAfter)}
+                      {m.balanceAfter === null ? '—' : formatBRL(m.balanceAfter)}
                     </TableCell>
                   </TableRow>
                 );

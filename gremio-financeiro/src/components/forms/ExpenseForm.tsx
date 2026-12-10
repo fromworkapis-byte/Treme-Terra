@@ -27,6 +27,7 @@ const expenseSchema = z.object({
   beneficiary: z.string().optional(),
   receiptNumber: z.string().optional(),
   notes: z.string().optional(),
+  installments: z.string().optional(),
 });
 
 type ExpenseFormData = z.infer<typeof expenseSchema>;
@@ -67,6 +68,7 @@ export function ExpenseForm({ initialData, categories, accounts, onSuccess, onCa
     beneficiary: initialData?.beneficiary || '',
     receiptNumber: initialData?.receiptNumber || '',
     notes: initialData?.notes || '',
+    installments: '1',
   };
 
   const {
@@ -78,9 +80,26 @@ export function ExpenseForm({ initialData, categories, accounts, onSuccess, onCa
   });
 
   const watchedAmount = watch('amount');
+  const watchedPaymentMethod = watch('paymentMethod');
+  const watchedInstallments = watch('installments');
+  const watchedDate = watch('date');
   const amountField = register('amount');
   const expenseCategories = categories.filter(category => category.type === 'EXPENSE');
   const activeAccounts = accounts.filter(account => account.isActive);
+  const isCredit = watchedPaymentMethod === 'CARD_CREDIT';
+  const installmentCount = Math.max(1, Number(watchedInstallments || '1') || 1);
+
+  const addMonthsToBrDate = (brDate: string, monthsToAdd: number) => {
+    const [dayStr, monthStr, yearStr] = brDate.split('/');
+    const day = Number(dayStr);
+    const month = Number(monthStr);
+    const year = Number(yearStr);
+    if (!day || !month || !year) return brDate;
+    const base = new Date(year, month - 1 + monthsToAdd, 1);
+    const maxDay = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+    base.setDate(Math.min(day, maxDay));
+    return `${String(base.getDate()).padStart(2, '0')}/${String(base.getMonth() + 1).padStart(2, '0')}/${base.getFullYear()}`;
+  };
 
   const handleReadReceipt = async () => {
     if (!receiptFile) return;
@@ -122,26 +141,49 @@ export function ExpenseForm({ initialData, categories, accounts, onSuccess, onCa
 
   const handleSubmitForm = async (data: ExpenseFormData) => {
     setSaveError('');
-    const expenseData = {
-      date: data.date.split('/').reverse().join('-'),
-      description: data.description.trim(),
-      categoryId: data.categoryId,
-      amount: parseBRL(data.amount),
-      paymentMethod: data.paymentMethod as Expense['paymentMethod'],
-      accountId: data.accountId,
-      createdById: CURRENT_USER.id,
-      beneficiary: data.beneficiary || undefined,
-      receiptNumber: data.receiptNumber || undefined,
-      notes: data.notes,
+    const baseDateBr = data.date;
+    const totalCents = parseBRL(data.amount);
+    const count = !isEditing && data.paymentMethod === 'CARD_CREDIT'
+      ? Math.min(60, Math.max(1, Number(data.installments || '1') || 1))
+      : 1;
+
+    const baseCents = Math.floor(totalCents / count);
+    let remainder = totalCents - baseCents * count;
+
+    const makeExpenseData = (index: number) => {
+      const dateBr = addMonthsToBrDate(baseDateBr, index);
+      const amount = baseCents + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder -= 1;
+      return {
+        date: dateBr.split('/').reverse().join('-'),
+        description: count > 1
+          ? `${data.description.trim()} (parcela ${index + 1}/${count})`
+          : data.description.trim(),
+        categoryId: data.categoryId,
+        amount,
+        paymentMethod: data.paymentMethod as Expense['paymentMethod'],
+        accountId: data.accountId,
+        createdById: CURRENT_USER.id,
+        beneficiary: data.beneficiary || undefined,
+        receiptNumber: data.receiptNumber || undefined,
+        notes: data.notes,
+      };
     };
 
     try {
       let expenseId = initialData?.id;
 
       if (isEditing && initialData) {
-        await updateExpense.mutateAsync({ id: initialData.id, data: expenseData });
+        await updateExpense.mutateAsync({ id: initialData.id, data: makeExpenseData(0) });
+      } else if (count > 1) {
+        let firstId: string | undefined;
+        for (let i = 0; i < count; i++) {
+          const created = await createExpense.mutateAsync(makeExpenseData(i));
+          if (i === 0) firstId = created.id;
+        }
+        expenseId = firstId;
       } else {
-        const created = await createExpense.mutateAsync(expenseData);
+        const created = await createExpense.mutateAsync(makeExpenseData(0));
         expenseId = created.id;
       }
 
@@ -230,6 +272,34 @@ export function ExpenseForm({ initialData, categories, accounts, onSuccess, onCa
                 error={errors.accountId?.message}
               />
             </div>
+
+            {isCredit && !isEditing && (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <Input
+                  label="Parcelas"
+                  type="number"
+                  min={1}
+                  max={60}
+                  {...register('installments', { setValueAs: value => (value === '' ? '1' : String(value)) })}
+                />
+                <div className="md:col-span-2 rounded-lg border border-border/70 bg-tertiary/20 p-3 text-sm text-text-secondary">
+                  {installmentCount > 1 ? (
+                    <>
+                      <p className="font-medium text-text-primary">Compra parcelada no crédito</p>
+                      <p>
+                        Serão criadas {installmentCount} parcelas mensais a partir de {watchedDate || '—'}.
+                        As parcelas com data futura ficam lançadas, mas só afetam o saldo quando chegarem.
+                      </p>
+                    </>
+                  ) : (
+                    <p>
+                      Para compra no crédito que só vai cair no próximo mês, coloque a <strong>data do débito</strong> (ex.: mês que vem).
+                      Assim ela não compromete o saldo atual.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <Input
