@@ -164,10 +164,10 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
 
                   if (hasPayment) {
                     if (coverage === 'paid') {
-                      // Mês onde o pagamento foi efetivamente feito
-                      cellContent = <span className="font-medium text-success">{formatBRL(amount)}</span>;
+                      // Mês do pagamento real: mostra 1 mensalidade em VERDE
+                      cellContent = <span className="font-medium text-success">{formatBRL(monthlyAmount)}</span>;
                     } else if (coverage === 'covered') {
-                      // Mês coberto por pagamento posterior (pagamento múltiplo)
+                      // Mês coberto por pagamento posterior: mostra 1 mensalidade em AMARELO
                       cellContent = <span className="font-medium text-warning">{formatBRL(monthlyAmount)}</span>;
                       cellClass += ' bg-warning/10 border-l-2 border-warning';
                     } else {
@@ -219,7 +219,7 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
                     if (coverage === 'paid') {
                       bgClass = 'border-success/30 bg-success/10';
                       textClass = 'text-success';
-                      displayAmount = formatBRL(amount);
+                      displayAmount = formatBRL(monthlyAmount);
                     } else if (coverage === 'covered') {
                       bgClass = 'border-warning/30 bg-warning/10';
                       textClass = 'text-warning';
