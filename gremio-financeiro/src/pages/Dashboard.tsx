@@ -3,8 +3,8 @@ import * as React from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Wallet, CreditCard, Smartphone, ArrowDownLeft, ArrowUpRight, CheckCircle2,
-  AlertCircle, QrCode, AlertTriangle, ArrowRight, TrendingUp, TrendingDown,
+  Wallet, ArrowDownLeft, ArrowUpRight, CheckCircle2,
+  AlertCircle, QrCode, AlertTriangle, ArrowRight,
 } from 'lucide-react';
 import { Badge, Card, CardContent, CardHeader, CardTitle, Button } from '../components/ui';
 import { PageHeader } from '../components/layout';
@@ -191,21 +191,6 @@ export function Dashboard() {
           icon={QrCode}
           iconClass="bg-info/10 text-info"
           delay={240}
-        />
-      </div>
-
-      {/* Saldos por canal + resultado */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard label="Caixa físico" value={formatBRL(kpis?.cashBalance || 0)} icon={Wallet} iconClass="bg-success/10 text-success" />
-        <KpiCard label="Conta bancária" value={formatBRL(kpis?.bankBalance || 0)} icon={CreditCard} iconClass="bg-info/10 text-info" />
-        <KpiCard label="Conta PIX" value={formatBRL(kpis?.pixBalance || 0)} icon={Smartphone} iconClass="bg-warning/10 text-warning" />
-        <KpiCard
-          label="Resultado do mês"
-          value={formatBRL(monthResult)}
-          sub={monthResult >= 0 ? 'Entradas acima das despesas' : 'Despesas acima das entradas'}
-          icon={monthResult >= 0 ? TrendingUp : TrendingDown}
-          iconClass={monthResult >= 0 ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}
-          valueClass={monthResult >= 0 ? 'text-success' : 'text-danger'}
         />
       </div>
 
