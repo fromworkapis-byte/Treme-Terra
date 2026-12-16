@@ -120,14 +120,16 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
 
   return (
     <>
-      {/* Tabela completa em telas maiores */}
-      <div className="hidden overflow-auto rounded-lg border border-border md:block md:max-h-[560px]">
-        <Table className="w-max min-w-full text-sm">
+      {/* Tabela completa - responsiva: colunas se ajustam na tela */}
+      <div className="rounded-lg border border-border overflow-hidden md:overflow-x-auto md:max-h-[560px]">
+        <Table className="w-full text-[12px] md:text-sm">
           <TableHeader>
             <TableRow>
-              <TableHead className="sticky left-0 z-20 min-w-[220px] bg-surface-1 px-3 py-3">Integrante</TableHead>
+              <TableHead className="sticky left-0 z-20 min-w-[180px] bg-surface-1 px-2 py-2 text-left">
+                Integrante
+              </TableHead>
               {months.map(month => (
-                <TableHead key={month} className="min-w-[96px] px-3 py-3 text-center whitespace-nowrap">
+                <TableHead key={month} className="min-w-[72px] px-1.5 py-2 text-center whitespace-nowrap">
                   {monthLabel(month)}
                 </TableHead>
               ))}
@@ -136,10 +138,10 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
           <TableBody>
             {sortedMembers.map(member => (
               <TableRow key={member.id}>
-                <TableCell className="sticky left-0 z-10 min-w-[220px] bg-surface-1 px-3 py-2.5">
+                <TableCell className="sticky left-0 z-10 min-w-[180px] bg-surface-1 px-2 py-2 text-left">
                   <div className="flex min-w-0 flex-col leading-tight">
                     <span className="truncate font-medium" title={member.name}>{member.name}</span>
-                    <span className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</span>
+                    <span className="text-[10px] text-text-muted">{militaryRankLabel(member.rank)}</span>
                   </div>
                 </TableCell>
                 {months.map(month => {
@@ -148,7 +150,7 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
                   const hasPayment = amount && amount > 0;
 
                   let cellContent: React.ReactNode;
-                  let cellClass = 'px-3 py-2.5 text-center font-mono whitespace-nowrap';
+                  let cellClass = 'px-1.5 py-2 text-center font-mono whitespace-nowrap';
 
                   if (hasPayment) {
                     if (coverage === 'paid') {

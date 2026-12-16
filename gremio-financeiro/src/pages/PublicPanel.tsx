@@ -3,12 +3,14 @@ import * as React from 'react';
 import { AlertCircle, CheckCircle2, Lock, RefreshCw, Users, Wallet } from 'lucide-react';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui';
 import { PaymentHistoryPanel } from '../components/PaymentHistoryPanel';
-import { useAccounts, useMemberPaymentStatus, useMemberPayments, useMembers } from '../hooks/useFinancialData';
-import { formatBRL, getCurrentMonthYear } from '../db';
+import { useAccounts, useMemberPaymentStatus, useMemberPayments, useMembers, useExpenses } from '../hooks/useFinancialData';
+import { formatBRL, formatDateBR, getCurrentMonthYear } from '../db';
 import { getCloudSyncStatus, subscribeCloudSyncStatus } from '../db/cloudSync';
 import { getBillingSettings } from '../lib/billing';
 import { militaryRankLabel } from '../types';
 import { cn } from '../utils/cn';
+import { Receipt, ArrowUpRight, ChevronDown, ChevronUp } from 'lucide-react';
+import { Button } from '../components/ui';
 
 const MONTH_NAMES = [
   'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
@@ -24,11 +26,20 @@ export function PublicPanel() {
   const monthYear = React.useMemo(() => getCurrentMonthYear(), []);
   const [syncStatus, setSyncStatus] = React.useState(getCloudSyncStatus());
   const [monthlyAmount, setMonthlyAmount] = React.useState(2000);
+  const [showExpenses, setShowExpenses] = React.useState(false);
 
   const { data: accounts, isLoading: accountsLoading } = useAccounts();
   const { data: paymentStatus, isLoading: paymentsLoading } = useMemberPaymentStatus(monthYear);
   const { data: payments } = useMemberPayments();
   const { data: members } = useMembers();
+
+  // Despesas do mês atual
+  const [year, month] = monthYear.split('-').map(Number);
+  const startDate = `${monthYear}-01`;
+  const endDate = `${monthYear}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+  const { data: expenses, isLoading: expensesLoading } = useExpenses({
+    dateRange: { start: startDate, end: endDate },
+  });
 
   React.useEffect(() => subscribeCloudSyncStatus(setSyncStatus), []);
   React.useEffect(() => {
@@ -173,11 +184,83 @@ export function PublicPanel() {
               Histórico mensal
             </CardTitle>
             <CardDescription>
-              Valor pago por integrante em cada mês. No computador, role a tabela para o lado para ver todos os meses.
+              Valor pago por integrante em cada mês. Meses em <span className="text-warning font-medium">amarelo</span> foram cobertos por pagamento posterior.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <PaymentHistoryPanel payments={payments || []} members={members || []} monthlyAmount={monthlyAmount} />
+          </CardContent>
+        </Card>
+
+        {/* Despesas do mês */}
+        <Card className="animate-fade-in-up" style={{ animationDelay: '180ms' }}>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <Receipt className="h-5 w-5 text-danger" aria-hidden="true" />
+                Despesas de {monthTitle(monthYear).split(' de ')[0]}
+              </CardTitle>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowExpenses(v => !v)}
+                aria-expanded={showExpenses}
+                className="gap-1"
+              >
+                {showExpenses ? 'Ocultar' : 'Ver detalhes'}
+                {showExpenses ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {expensesLoading ? (
+              <div className="space-y-2" aria-busy="true" aria-label="Carregando despesas">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-12 animate-pulse rounded-lg bg-surface-2" />
+                ))}
+              </div>
+            ) : (expenses?.length || 0) === 0 ? (
+              <p className="py-8 text-center text-sm text-text-muted">
+                Nenhuma despesa registrada neste mês.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {expenses!.map(expense => (
+                  <div
+                    key={expense.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-border/60 bg-surface-2/40 transition-colors hover:border-border-hover"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-danger/10 text-danger">
+                        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-text-primary" title={expense.description}>
+                          {expense.description}
+                        </p>
+                        <p className="truncate text-xs text-text-muted flex items-center gap-1.5">
+                          {expense.category?.name || '—'}
+                          {expense.beneficiary && <span>· {expense.beneficiary}</span>}
+                          <span>· {expense.account?.name || '—'}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono text-sm font-semibold text-danger">
+                        -{formatBRL(expense.amount)}
+                      </span>
+                      <span className="text-[11px] text-text-muted whitespace-nowrap">
+                        {formatDateBR(expense.date)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                <div className="pt-2 border-t border-border/50 flex items-center justify-between">
+                  <span className="text-sm font-medium text-text-secondary">Total do mês</span>
+                  <span className="font-mono font-bold text-danger">-{formatBRL(expenses!.reduce((s, e) => s + e.amount, 0))}</span>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
