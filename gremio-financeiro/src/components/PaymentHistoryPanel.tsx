@@ -120,16 +120,16 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
 
   return (
     <>
-      {/* Tabela completa - responsiva: colunas se ajustam na tela */}
-      <div className="rounded-lg border border-border overflow-hidden md:overflow-x-auto md:max-h-[560px]">
-        <Table className="w-full text-[12px] md:text-sm">
+      {/* Tabela completa - sem limite de altura, todos os integrantes visíveis */}
+      <div className="rounded-lg border border-border overflow-x-auto">
+        <Table className="w-full text-sm">
           <TableHeader>
             <TableRow>
-              <TableHead className="sticky left-0 z-20 min-w-[180px] bg-surface-1 px-2 py-2 text-left">
+              <TableHead className="sticky left-0 z-20 min-w-[220px] max-w-[300px] bg-surface-1 px-3 py-2 text-left whitespace-nowrap">
                 Integrante
               </TableHead>
               {months.map(month => (
-                <TableHead key={month} className="min-w-[72px] px-1.5 py-2 text-center whitespace-nowrap">
+                <TableHead key={month} className="min-w-[76px] px-2 py-2 text-center whitespace-nowrap">
                   {monthLabel(month)}
                 </TableHead>
               ))}
@@ -138,10 +138,10 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
           <TableBody>
             {sortedMembers.map(member => (
               <TableRow key={member.id}>
-                <TableCell className="sticky left-0 z-10 min-w-[180px] bg-surface-1 px-2 py-2 text-left">
+                <TableCell className="sticky left-0 z-10 min-w-[220px] max-w-[300px] bg-surface-1 px-3 py-2 text-left whitespace-nowrap">
                   <div className="flex min-w-0 flex-col leading-tight">
-                    <span className="truncate font-medium" title={member.name}>{member.name}</span>
-                    <span className="text-[10px] text-text-muted">{militaryRankLabel(member.rank)}</span>
+                    <span className="font-medium" title={member.name}>{member.name}</span>
+                    <span className="text-xs text-text-muted">{militaryRankLabel(member.rank)}</span>
                   </div>
                 </TableCell>
                 {months.map(month => {
