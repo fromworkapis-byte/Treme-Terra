@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Wallet, ArrowDownLeft, ArrowUpRight, CheckCircle2,
-  AlertCircle, QrCode, AlertTriangle, ArrowRight,
+  AlertCircle, QrCode, AlertTriangle, ArrowRight, Receipt, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import { Badge, Card, CardContent, CardHeader, CardTitle, Button } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import { MonthNavigator, monthTitle } from '../components/MonthNavigator';
-import { useDashboardKPIs, useMemberPaymentStatus, useMonthlyEvolution, useCategoryExpenses } from '../hooks/useFinancialData';
-import { formatBRL, getCurrentMonthYear, getPreviousMonthYear, getNextMonthYear } from '../db';
+import { useDashboardKPIs, useMemberPaymentStatus, useMonthlyEvolution, useCategoryExpenses, useExpenses } from '../hooks/useFinancialData';
+import { formatBRL, formatDateBR, getCurrentMonthYear, getPreviousMonthYear, getNextMonthYear } from '../db';
 import { militaryRankLabel } from '../types';
 import { cn } from '../utils/cn';
 
@@ -63,11 +63,20 @@ export function Dashboard() {
   const [monthYear, setMonthYear] = useState(getCurrentMonthYear());
   const [showAllPending, setShowAllPending] = useState(false);
   const [showAllPaid, setShowAllPaid] = useState(false);
+  const [showExpenses, setShowExpenses] = useState(false);
 
   const { data: kpis, isLoading } = useDashboardKPIs();
   const { data: paymentStatus } = useMemberPaymentStatus(monthYear);
   const { data: evolution } = useMonthlyEvolution();
   const { data: categoryExpenses } = useCategoryExpenses(monthYear);
+
+  // Despesas do mês selecionado
+  const [year, month] = monthYear.split('-').map(Number);
+  const startDate = `${monthYear}-01`;
+  const endDate = `${monthYear}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+  const { data: expenses, isLoading: expensesLoading } = useExpenses({
+    dateRange: { start: startDate, end: endDate },
+  });
 
   React.useEffect(() => {
     setShowAllPending(false);
@@ -366,6 +375,78 @@ export function Dashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Despesas detalhadas do mês */}
+      <Card className="animate-fade-in-up" style={{ animationDelay: '320ms' }}>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-danger" aria-hidden="true" />
+              Despesas de {monthTitle(monthYear).split(' de ')[0]}
+            </CardTitle>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowExpenses(v => !v)}
+              aria-expanded={showExpenses}
+              className="gap-1"
+            >
+              {showExpenses ? 'Ocultar' : 'Ver detalhes'}
+              {showExpenses ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {expensesLoading ? (
+            <div className="space-y-2" aria-busy="true" aria-label="Carregando despesas">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="h-12 animate-pulse rounded-lg bg-surface-2" />
+              ))}
+            </div>
+          ) : (expenses?.length || 0) === 0 ? (
+            <p className="py-8 text-center text-sm text-text-muted">
+              Nenhuma despesa registrada neste mês.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {expenses!.map(expense => (
+                <div
+                  key={expense.id}
+                  className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-border/60 bg-surface-2/40 transition-colors hover:border-border-hover"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-danger/10 text-danger">
+                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-text-primary" title={expense.description}>
+                        {expense.description}
+                      </p>
+                      <p className="truncate text-xs text-text-muted flex items-center gap-1.5">
+                        {expense.category?.name || '—'}
+                        {expense.beneficiary && <span>· {expense.beneficiary}</span>}
+                        <span>· {expense.account?.name || '—'}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-mono text-sm font-semibold text-danger">
+                      -{formatBRL(expense.amount)}
+                    </span>
+                    <span className="text-[11px] text-text-muted whitespace-nowrap">
+                      {formatDateBR(expense.date)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              <div className="pt-2 border-t border-border/50 flex items-center justify-between">
+                <span className="text-sm font-medium text-text-secondary">Total do mês</span>
+                <span className="font-mono font-bold text-danger">-{formatBRL(kpis?.monthExpense || 0)}</span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
