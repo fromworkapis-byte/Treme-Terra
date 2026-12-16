@@ -10,11 +10,26 @@ export function getPaymentHistoryMonths(payments: Array<Pick<MemberPayment, 'ref
   const months = new Set<string>();
   const currentYear = new Date().getFullYear();
 
+  // Adiciona todos os meses do ano atual
   for (let month = 1; month <= 12; month++) {
     months.add(`${currentYear}-${String(month).padStart(2, '0')}`);
   }
+  
+  // Adiciona anos dos pagamentos existentes (para cobrir anos anteriores)
+  const yearsInPayments = new Set<number>();
   for (const payment of payments) {
-    if (payment.referenceMonth) months.add(payment.referenceMonth);
+    if (payment.referenceMonth) {
+      const year = parseInt(payment.referenceMonth.split('-')[0], 10);
+      if (!isNaN(year)) yearsInPayments.add(year);
+      months.add(payment.referenceMonth);
+    }
+  }
+  
+  // Para cada ano encontrado nos pagamentos, adiciona todos os 12 meses
+  for (const year of yearsInPayments) {
+    for (let month = 1; month <= 12; month++) {
+      months.add(`${year}-${String(month).padStart(2, '0')}`);
+    }
   }
 
   return Array.from(months).sort((a, b) => a.localeCompare(b));
