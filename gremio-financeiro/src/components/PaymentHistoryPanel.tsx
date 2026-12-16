@@ -1,4 +1,6 @@
-// ===== HISTÓRICO MENSAL DE PAGAMENTOS =====
+// ===== HISTÓRICO MENSAL DE PAGAMENTOS (SIMPLES) =====
+// Mostra apenas o que foi efetivamente pago em cada mês
+// Sem lógica de cobertura/distribuição de pagamentos múltiplos
 import * as React from 'react';
 import { Table, TableHeader, TableBody, TableRow, TableCell, TableHead } from './ui';
 import { formatBRL } from '../db';
@@ -10,26 +12,11 @@ export function getPaymentHistoryMonths(payments: Array<Pick<MemberPayment, 'ref
   const months = new Set<string>();
   const currentYear = new Date().getFullYear();
 
-  // Adiciona todos os meses do ano atual
   for (let month = 1; month <= 12; month++) {
     months.add(`${currentYear}-${String(month).padStart(2, '0')}`);
   }
-  
-  // Adiciona anos dos pagamentos existentes (para cobrir anos anteriores)
-  const yearsInPayments = new Set<number>();
   for (const payment of payments) {
-    if (payment.referenceMonth) {
-      const year = parseInt(payment.referenceMonth.split('-')[0], 10);
-      if (!isNaN(year)) yearsInPayments.add(year);
-      months.add(payment.referenceMonth);
-    }
-  }
-  
-  // Para cada ano encontrado nos pagamentos, adiciona todos os 12 meses
-  for (const year of yearsInPayments) {
-    for (let month = 1; month <= 12; month++) {
-      months.add(`${year}-${String(month).padStart(2, '0')}`);
-    }
+    if (payment.referenceMonth) months.add(payment.referenceMonth);
   }
 
   return Array.from(months).sort((a, b) => a.localeCompare(b));
@@ -42,74 +29,6 @@ function buildPaymentMap(payments: MemberPayment[]): Map<string, number> {
     map.set(key, (map.get(key) || 0) + (payment.amount || 0));
   }
   return map;
-}
-
-/**
- * Constrói mapa de "cobertura" — meses que foram pagos por um pagamento posterior.
- * Se em mês X o integrante pagou 40 (2x mensalidade), significa que mês X e mês X-1 estão cobertos.
- * O mês X fica VERDE (pagamento real), mês X-1 fica AMARELO (coberto por pagamento posterior).
- */
-function buildCoverageMap(
-  payments: MemberPayment[],
-  monthlyAmount: number
-): Map<string, 'paid' | 'covered'> {
-  const coverage = new Map<string, 'paid' | 'covered'>();
-
-  // Agrupa pagamentos por integrante
-  const byMember = new Map<string, MemberPayment[]>();
-  for (const payment of payments) {
-    const arr = byMember.get(payment.memberId) || [];
-    arr.push(payment);
-    byMember.set(payment.memberId, arr);
-  }
-
-  // Para cada integrante, ordena pagamentos por mês de referência
-  for (const [memberId, memberPayments] of byMember) {
-    const sorted = [...memberPayments].sort((a, b) => a.referenceMonth.localeCompare(b.referenceMonth));
-
-    for (const payment of sorted) {
-      const amount = payment.amount || 0;
-      if (amount <= 0) continue;
-
-      const refMonth = payment.referenceMonth;
-      const monthsCovered = Math.floor(amount / monthlyAmount);
-
-      if (monthsCovered <= 1) {
-        // Pagamento normal (1 mensalidade ou menos)
-        // Só marca 'paid' se não houver nada ainda (evita sobrescrever 'covered' de pagamento posterior)
-        const key = `${refMonth}::${memberId}`;
-        if (!coverage.has(key)) {
-          coverage.set(key, 'paid');
-        }
-      } else {
-        // Pagamento múltiplo: cobre o mês de referência + (monthsCovered - 1) meses anteriores
-        const [year, month] = refMonth.split('-').map(Number);
-        let currentYear = year;
-        let currentMonth = month;
-
-        for (let i = 0; i < monthsCovered; i++) {
-          const key = `${currentYear}-${String(currentMonth).padStart(2, '0')}::${memberId}`;
-          const isActualPaymentMonth = i === 0;
-          const newStatus = isActualPaymentMonth ? 'paid' : 'covered';
-          
-          // NÃO sobrescreve 'paid' com 'covered' - mês explicitamente pago fica 'paid'
-          const existing = coverage.get(key);
-          if (existing !== 'paid') {
-            coverage.set(key, newStatus);
-          }
-
-          // Mês anterior
-          currentMonth--;
-          if (currentMonth === 0) {
-            currentMonth = 12;
-            currentYear--;
-          }
-        }
-      }
-    }
-  }
-
-  return coverage;
 }
 
 function monthLabel(monthYear: string): string {
@@ -127,13 +46,11 @@ function formatMonthHeading(monthYear: string): string {
 interface PaymentHistoryPanelProps {
   payments: MemberPayment[];
   members: Member[];
-  monthlyAmount?: number; // valor da mensalidade em centavos (padrão: 2000)
 }
 
-export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }: PaymentHistoryPanelProps) {
+export function PaymentHistoryPanel({ payments, members }: PaymentHistoryPanelProps) {
   const months = React.useMemo(() => getPaymentHistoryMonths(payments), [payments]);
   const paymentMap = React.useMemo(() => buildPaymentMap(payments), [payments]);
-  const coverageMap = React.useMemo(() => buildCoverageMap(payments, monthlyAmount), [payments, monthlyAmount]);
   const sortedMembers = React.useMemo(
     () => [...members].sort((a, b) => (a.ordem || 0) - (b.ordem || 0) || a.name.localeCompare(b.name)),
     [members]
@@ -171,31 +88,15 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
                 </TableCell>
                 {months.map(month => {
                   const amount = paymentMap.get(`${month}::${member.id}`);
-                  const coverage = coverageMap.get(`${month}::${member.id}`);
                   const hasPayment = amount && amount > 0;
 
-                  let cellContent: React.ReactNode;
-                  let cellClass = 'px-1.5 py-2 text-center font-mono whitespace-nowrap';
-
-                  if (hasPayment) {
-                    if (coverage === 'paid') {
-                      // Mês do pagamento real: mostra 1 mensalidade em VERDE
-                      cellContent = <span className="font-medium text-success">{formatBRL(monthlyAmount)}</span>;
-                    } else if (coverage === 'covered') {
-                      // Mês coberto por pagamento posterior: mostra 1 mensalidade em AMARELO
-                      cellContent = <span className="font-medium text-warning">{formatBRL(monthlyAmount)}</span>;
-                      cellClass += ' bg-warning/10 border-l-2 border-warning';
-                    } else {
-                      // Pagamento normal (valor exato da mensalidade)
-                      cellContent = <span className="font-medium text-success">{formatBRL(amount)}</span>;
-                    }
-                  } else {
-                    cellContent = <span className="text-text-muted">—</span>;
-                  }
-
                   return (
-                    <TableCell key={`${member.id}-${month}`} className={cellClass}>
-                      {cellContent}
+                    <TableCell key={`${member.id}-${month}`} className="px-1.5 py-2 text-center font-mono whitespace-nowrap">
+                      {hasPayment ? (
+                        <span className="font-medium text-success">{formatBRL(amount)}</span>
+                      ) : (
+                        <span className="text-text-muted">—</span>
+                      )}
                     </TableCell>
                   );
                 })}
@@ -223,42 +124,19 @@ export function PaymentHistoryPanel({ payments, members, monthlyAmount = 2000 }:
               <div className="grid grid-cols-4 gap-1">
                 {months.map(month => {
                   const amount = paymentMap.get(`${month}::${member.id}`);
-                  const coverage = coverageMap.get(`${month}::${member.id}`);
                   const hasPayment = amount && amount > 0;
-
-                  let bgClass: string;
-                  let textClass: string;
-                  let displayAmount: string;
-
-                  if (hasPayment) {
-                    if (coverage === 'paid') {
-                      bgClass = 'border-success/30 bg-success/10';
-                      textClass = 'text-success';
-                      displayAmount = formatBRL(monthlyAmount);
-                    } else if (coverage === 'covered') {
-                      bgClass = 'border-warning/30 bg-warning/10';
-                      textClass = 'text-warning';
-                      displayAmount = formatBRL(monthlyAmount);
-                    } else {
-                      bgClass = 'border-success/30 bg-success/10';
-                      textClass = 'text-success';
-                      displayAmount = formatBRL(amount);
-                    }
-                  } else {
-                    bgClass = 'border-border/60 bg-primary/40';
-                    textClass = 'text-text-muted';
-                    displayAmount = '-';
-                  }
 
                   return (
                     <div
                       key={`${member.id}-mobile-${month}`}
-                      className={`rounded border px-1 py-1 text-center ${bgClass}`}
-                      title={`${formatMonthHeading(month)}: ${hasPayment ? formatBRL(amount) : 'sem pagamento'}${coverage === 'covered' ? ' (coberto por pagamento posterior)' : ''}`}
+                      className={`rounded border px-1 py-1 text-center ${
+                        hasPayment ? 'border-success/30 bg-success/10' : 'border-border/60 bg-primary/40'
+                      }`}
+                      title={`${formatMonthHeading(month)}: ${hasPayment ? formatBRL(amount) : 'sem pagamento'}`}
                     >
                       <p className="text-[9px] font-semibold uppercase tracking-wide text-text-muted">{monthLabel(month)}</p>
-                      <p className={`mt-0.5 font-mono text-[10px] ${textClass}`}>
-                        {displayAmount}
+                      <p className={`mt-0.5 font-mono text-[10px] ${hasPayment ? 'text-success' : 'text-text-muted'}`}>
+                        {hasPayment ? formatBRL(amount) : '-'}
                       </p>
                     </div>
                   );
