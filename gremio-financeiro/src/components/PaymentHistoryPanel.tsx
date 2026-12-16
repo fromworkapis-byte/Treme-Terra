@@ -61,7 +61,11 @@ function buildCoverageMap(
 
       if (monthsCovered <= 1) {
         // Pagamento normal (1 mensalidade ou menos)
-        coverage.set(`${refMonth}::${memberId}`, 'paid');
+        // Só marca 'paid' se não houver nada ainda (evita sobrescrever 'covered' de pagamento posterior)
+        const key = `${refMonth}::${memberId}`;
+        if (!coverage.has(key)) {
+          coverage.set(key, 'paid');
+        }
       } else {
         // Pagamento múltiplo: cobre o mês de referência + (monthsCovered - 1) meses anteriores
         const [year, month] = refMonth.split('-').map(Number);
@@ -71,7 +75,13 @@ function buildCoverageMap(
         for (let i = 0; i < monthsCovered; i++) {
           const key = `${currentYear}-${String(currentMonth).padStart(2, '0')}::${memberId}`;
           const isActualPaymentMonth = i === 0;
-          coverage.set(key, isActualPaymentMonth ? 'paid' : 'covered');
+          const newStatus = isActualPaymentMonth ? 'paid' : 'covered';
+          
+          // NÃO sobrescreve 'paid' com 'covered' - mês explicitamente pago fica 'paid'
+          const existing = coverage.get(key);
+          if (existing !== 'paid') {
+            coverage.set(key, newStatus);
+          }
 
           // Mês anterior
           currentMonth--;
