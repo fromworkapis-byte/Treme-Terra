@@ -9,6 +9,7 @@ import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useM
 import { BarChart, DonutChart } from '../components/charts';
 import { formatBRL, formatDateBR, formatMonthYear, getCurrentMonthYear } from '../db';
 import { downloadCsv } from '../lib/export';
+import { getBillingSettings } from '../lib/billing';
 import type { Entry, Expense, Transfer, Account, Member } from '../types';
 import { militaryRankLabel } from '../types';
 import { cn } from '../utils/cn';
@@ -79,9 +80,16 @@ export function Reports() {
   const currentMonth = React.useMemo(() => getCurrentMonthYear(), []);
   const [filters, setFilters] = useState<ReportFilters>({ categoryId: '', accountId: '', type: 'all' });
   const [reportType, setReportType] = useState<ReportType>('general');
+  const [monthlyAmount, setMonthlyAmount] = useState(2000);
 
   const [periodStart, setPeriodStart] = useState(`${currentMonth}-01`);
   const [periodEnd, setPeriodEnd] = useState(monthEndIso(currentMonth));
+
+  React.useEffect(() => {
+    getBillingSettings().then(settings => {
+      setMonthlyAmount(settings.monthlyAmount);
+    }).catch(() => {});
+  }, []);
 
   // Período aplicado (snapshot do botão Gerar) — só muda quando gera, não a cada tecla.
   const [applied, setApplied] = useState<{ start: string; end: string } | null>(null);
@@ -387,6 +395,7 @@ export function Reports() {
           <PaymentHistoryView
             payments={allPayments || []}
             members={allMembers || activeMembers || []}
+            monthlyAmount={monthlyAmount}
             onExportCsv={() => handleExportCsv('history')}
             onPrint={handlePrint}
           />
@@ -756,11 +765,13 @@ function MembersReportView({
 function PaymentHistoryView({
   payments,
   members,
+  monthlyAmount,
   onExportCsv,
   onPrint,
 }: {
   payments: ReturnType<typeof useMemberPayments>['data'] extends infer T ? NonNullable<T> : never;
   members: Member[];
+  monthlyAmount: number;
   onExportCsv: () => void;
   onPrint: () => void;
 }) {
@@ -780,7 +791,7 @@ function PaymentHistoryView({
       </div>
       <Card>
         <CardContent className="pt-5">
-          <PaymentHistoryPanel payments={payments} members={members} />
+          <PaymentHistoryPanel payments={payments} members={members} monthlyAmount={monthlyAmount} />
         </CardContent>
       </Card>
     </div>

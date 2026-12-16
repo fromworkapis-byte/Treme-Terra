@@ -1,12 +1,12 @@
 // ===== PAINEL PÚBLICO (SOMENTE LEITURA) =====
 import * as React from 'react';
-import { Link } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Lock, RefreshCw, Users, Wallet, ArrowRight } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Lock, RefreshCw, Users, Wallet } from 'lucide-react';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui';
 import { PaymentHistoryPanel } from '../components/PaymentHistoryPanel';
 import { useAccounts, useMemberPaymentStatus, useMemberPayments, useMembers } from '../hooks/useFinancialData';
 import { formatBRL, getCurrentMonthYear } from '../db';
 import { getCloudSyncStatus, subscribeCloudSyncStatus } from '../db/cloudSync';
+import { getBillingSettings } from '../lib/billing';
 import { militaryRankLabel } from '../types';
 import { cn } from '../utils/cn';
 
@@ -23,6 +23,7 @@ function monthTitle(monthYear: string): string {
 export function PublicPanel() {
   const monthYear = React.useMemo(() => getCurrentMonthYear(), []);
   const [syncStatus, setSyncStatus] = React.useState(getCloudSyncStatus());
+  const [monthlyAmount, setMonthlyAmount] = React.useState(2000);
 
   const { data: accounts, isLoading: accountsLoading } = useAccounts();
   const { data: paymentStatus, isLoading: paymentsLoading } = useMemberPaymentStatus(monthYear);
@@ -30,6 +31,11 @@ export function PublicPanel() {
   const { data: members } = useMembers();
 
   React.useEffect(() => subscribeCloudSyncStatus(setSyncStatus), []);
+  React.useEffect(() => {
+    getBillingSettings().then(settings => {
+      setMonthlyAmount(settings.monthlyAmount);
+    }).catch(() => {});
+  }, []);
 
   const totalBalance = (accounts || []).reduce((total, account) => total + account.balance, 0);
   const pending = (paymentStatus || [])
@@ -171,21 +177,13 @@ export function PublicPanel() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <PaymentHistoryPanel payments={payments || []} members={members || []} />
+            <PaymentHistoryPanel payments={payments || []} members={members || []} monthlyAmount={monthlyAmount} />
           </CardContent>
         </Card>
 
-        <div className="flex flex-col items-center gap-3 pb-4 pt-1 text-center">
-          <p className="text-xs text-text-muted">
-            Dados oficiais do grêmio. Este painel é somente para consulta e não permite alterações.
-          </p>
-          <Link
-            to="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded"
-          >
-            Área restrita do tesoureiro <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
+        <p className="text-center text-xs text-text-muted pt-4">
+          Dados oficiais do grêmio. Este painel é somente para consulta e não permite alterações.
+        </p>
       </main>
     </div>
   );
