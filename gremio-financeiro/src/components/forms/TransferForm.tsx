@@ -8,6 +8,7 @@ import { useAccounts } from '../../hooks/useFinancialData';
 import { useCreateTransfer, useUpdateTransfer } from '../../hooks/useFinancialData';
 import { formatDateBR, getCurrentMonthYear } from '../../db';
 import type { Transfer, Account } from '../../types';
+import { CURRENT_USER } from '../../lib/currentUser';
 
 const transferSchema = z.object({
   date: z.string().min(1, 'Data é obrigatória'),
@@ -64,7 +65,7 @@ export function TransferForm({ initialData, accounts, onSuccess, onCancel }: Tra
       amount: amountCents,
       fromAccountId: data.fromAccountId,
       toAccountId: data.toAccountId,
-      createdById: 'admin-001',
+      createdById: CURRENT_USER.id,
       notes: data.notes,
     };
 

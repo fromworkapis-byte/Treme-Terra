@@ -26,7 +26,8 @@ const SYNC_TABLES = [
 ] as const;
 
 type SyncTable = typeof SYNC_TABLES[number];
-type SyncStatus = { state: 'connecting' | 'connected' | 'syncing' | 'error'; message: string };
+export type CloudSyncStatus = { state: 'connecting' | 'connected' | 'syncing' | 'error'; message: string };
+type SyncStatus = CloudSyncStatus;
 type CloudRow = Record<string, unknown>;
 
 const listeners = new Set<(status: SyncStatus) => void>();

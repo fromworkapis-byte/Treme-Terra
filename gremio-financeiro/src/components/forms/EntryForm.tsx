@@ -10,6 +10,7 @@ import { useAccounts } from '../../hooks/useFinancialData';
 import { useCreateEntry, useUpdateEntry } from '../../hooks/useFinancialData';
 import { formatDateBR, getCurrentMonthYear } from '../../db';
 import type { Entry, Category, Account } from '../../types';
+import { CURRENT_USER } from '../../lib/currentUser';
 
 const entrySchema = z.object({
   date: z.string().min(1, 'Data é obrigatória'),
@@ -72,7 +73,7 @@ export function EntryForm({ initialData, categories, accounts, onSuccess, onCanc
       amount: amountCents,
       paymentMethod: data.paymentMethod as any,
       accountId: data.accountId,
-      createdById: 'admin-001', // TODO: pegar do auth
+      createdById: CURRENT_USER.id,
       notes: data.notes,
     };
 

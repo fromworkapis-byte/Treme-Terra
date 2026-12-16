@@ -15,15 +15,16 @@ export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElemen
   placeholder?: string;
 }
 
+const chevron = "data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%2394a3b8' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e";
+
 const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, label, error, options, placeholder, id, ...props }, ref) => {
-    const selectId = id || label?.toLowerCase().replace(/\s+/g, '-');
-    const errorId = `${selectId}-error`;
+    const selectId = id || label?.toLowerCase().replace(/\s+/g, '-').replace(/[()]/g, '');
 
     return (
       <div className="w-full">
         {label && (
-          <label htmlFor={selectId} className="block text-sm font-medium text-text-secondary mb-1.5">
+          <label htmlFor={selectId} className="mb-1.5 block text-sm font-medium text-text-secondary">
             {label}
           </label>
         )}
@@ -31,14 +32,12 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
           id={selectId}
           ref={ref}
           className={cn(
-            'w-full px-4 py-2.5 bg-primary border rounded-lg text-text-primary',
-            'focus:outline-none focus:ring-2 focus:ring-info focus:border-transparent transition-all',
-            'appearance-none bg-[url(\'data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 fill=%27none%27 viewBox=%270 0 20 20%27%3e%3cpath stroke=%27%2394a3b8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27 stroke-width=%271.5%27 d=%27M6 8l4 4 4-4%27/%3e%3c/svg%3e\')] bg-right-3 bg-no-repeat pr-10',
+            'w-full appearance-none rounded-lg border bg-primary px-3.5 py-2.5 pr-10 text-base text-text-primary shadow-sm transition-all focus:border-transparent focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm',
             error ? 'border-danger focus:ring-danger' : 'border-border',
             className
           )}
-          aria-invalid={error ? 'true' : 'false'}
-          aria-describedby={error ? errorId : undefined}
+          style={{ backgroundImage: `url("${chevron}")`, backgroundPosition: 'right 0.75rem center', backgroundSize: '1rem', backgroundRepeat: 'no-repeat' }}
+          aria-invalid={error ? 'true' : undefined}
           {...props}
         >
           {placeholder && (
@@ -53,7 +52,7 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
           ))}
         </select>
         {error && (
-          <p id={errorId} className="mt-1.5 text-sm text-danger" role="alert">
+          <p className="mt-1.5 text-sm text-danger-light" role="alert">
             {error}
           </p>
         )}

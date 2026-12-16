@@ -1,11 +1,11 @@
 // ===== AUDIT PAGE =====
 import * as React from 'react';
 import { useState } from 'react';
-import { Search, Filter, Download, Eye, AlertCircle, Clock, User as UserIcon, Trash2, Edit, Plus, RotateCcw } from 'lucide-react';
-import { Button, Input, Select, Badge, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, DatePicker } from '../components/ui';
+import { Download, Eye, AlertCircle, Trash2, Edit, Plus, RotateCcw, ArrowLeftRight, ShieldCheck } from 'lucide-react';
+import { Button, Input, Select, Badge, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, DatePicker } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import { db } from '../db';
-import { formatBRL, formatDateBR } from '../db';
+import { downloadCsv } from '../lib/export';
 import type { AuditLog, User } from '../types';
 
 type AuditAction = 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE' | 'TRANSFER';
@@ -23,7 +23,7 @@ const ACTION_ICONS: Record<AuditAction, React.ComponentType<{ className?: string
   UPDATE: Edit,
   DELETE: Trash2,
   RESTORE: RotateCcw,
-  TRANSFER: AlertCircle,
+  TRANSFER: ArrowLeftRight,
 };
 
 const ACTION_COLORS: Record<AuditAction, 'success' | 'info' | 'danger' | 'warning' | 'gray'> = {
@@ -39,7 +39,7 @@ const ENTITY_LABELS: Record<string, string> = {
   EXPENSE: 'Despesa',
   TRANSFER: 'Transferência',
   MEMBER: 'Integrante',
-  MEMBER_PAYMENT: 'Pagamento de Integrante',
+  MEMBER_PAYMENT: 'Pagamento de integrante',
   ACCOUNT: 'Conta',
   CATEGORY: 'Categoria',
   USER: 'Usuário',
@@ -48,8 +48,8 @@ const ENTITY_LABELS: Record<string, string> = {
 function getActionBadge(action: AuditAction) {
   const Icon = ACTION_ICONS[action] || AlertCircle;
   return (
-    <Badge variant={ACTION_COLORS[action] || 'gray'}>
-      <Icon className="w-3 h-3 mr-1" />
+    <Badge variant={ACTION_COLORS[action] || 'gray'} className="gap-1">
+      <Icon className="h-3 w-3" aria-hidden="true" />
       {ACTION_LABELS[action] || action}
     </Badge>
   );
@@ -63,29 +63,37 @@ export function Audit() {
   const [search, setSearch] = useState('');
   const [selectedAction, setSelectedAction] = useState<AuditAction | ''>('');
   const [selectedEntity, setSelectedEntity] = useState('');
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
   const [users, setUsers] = useState<User[]>([]);
-
-  // Fetch audit logs directly from Dexie (no hook for simplicity)
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  React.useEffect(() => {
-    loadLogs();
-    loadUsers();
-  }, []);
-
-  const loadLogs = async () => {
+  const loadLogs = React.useCallback(async () => {
     setIsLoading(true);
+    setLoadError('');
     try {
       let query = db.auditLogs.orderBy('createdAt').reverse();
-      
-      if (dateRange.start) {
-        query = query.filter(l => l.createdAt >= `${dateRange.start}T00:00:00.000Z`);
+
+      // DatePicker entrega DD/MM/YYYY; converte para ISO antes de filtrar.
+      const startIso = startDate && startDate.includes('/') && startDate.length === 10
+        ? `${startDate.split('/').reverse().join('-')}T00:00:00.000Z`
+        : startDate
+          ? `${startDate}T00:00:00.000Z`
+          : '';
+      const endIso = endDate && endDate.includes('/') && endDate.length === 10
+        ? `${endDate.split('/').reverse().join('-')}T23:59:59.999Z`
+        : endDate
+          ? `${endDate}T23:59:59.999Z`
+          : '';
+
+      if (startIso) {
+        query = query.filter(l => l.createdAt >= startIso);
       }
-      if (dateRange.end) {
-        query = query.filter(l => l.createdAt <= `${dateRange.end}T23:59:59.999Z`);
+      if (endIso) {
+        query = query.filter(l => l.createdAt <= endIso);
       }
       if (selectedAction) {
         query = query.filter(l => l.action === selectedAction);
@@ -95,29 +103,42 @@ export function Audit() {
       }
       if (search) {
         const s = search.toLowerCase();
-        query = query.filter(l => 
+        query = query.filter(l =>
           l.entityId.toLowerCase().includes(s) ||
           l.userId.toLowerCase().includes(s) ||
           (l.reason?.toLowerCase().includes(s))
         );
       }
-      
+
       const result = await query.limit(500).toArray();
       setLogs(result);
     } catch (error) {
       console.error('Erro ao carregar auditoria:', error);
+      setLoadError('Não foi possível carregar os registros. Tente novamente.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search, selectedAction, selectedEntity, startDate, endDate]);
 
-  const loadUsers = async () => {
+  const loadUsers = React.useCallback(async () => {
     const userList = await db.users.toArray();
     setUsers(userList);
+  }, []);
+
+  React.useEffect(() => {
+    void loadUsers();
+  }, [loadUsers]);
+
+  React.useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  const getUserName = (userId: string) => {
+    return users.find(u => u.id === userId)?.name || userId;
   };
 
   const exportCsv = () => {
-    const rows = [
+    downloadCsv(`auditoria-${new Date().toISOString().slice(0, 10)}.csv`, [
       ['Data/Hora', 'Ação', 'Entidade', 'ID', 'Usuário', 'Motivo'],
       ...logs.map(log => [
         log.createdAt,
@@ -127,52 +148,55 @@ export function Audit() {
         getUserName(log.userId),
         log.reason || '',
       ]),
-    ];
-    const csv = rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(';')).join('\n');
-    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    ]);
   };
 
-  React.useEffect(() => {
-    loadLogs();
-  }, [selectedAction, selectedEntity, dateRange.start, dateRange.end, search]);
-
-  const getUserName = (userId: string) => {
-    return users.find(u => u.id === userId)?.name || userId;
+  const hasFilters = Boolean(search || selectedAction || selectedEntity || startDate || endDate);
+  const clearFilters = () => {
+    setSearch('');
+    setSelectedAction('');
+    setSelectedEntity('');
+    setStartDate('');
+    setEndDate('');
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Sistema"
         title="Auditoria"
         description="Histórico imutável de todas as alterações financeiras"
         actions={
           <Button variant="outline" onClick={exportCsv} disabled={logs.length === 0}>
-            <Download className="w-4 h-4 mr-2" />
+            <Download className="h-4 w-4" aria-hidden="true" />
             Exportar CSV
           </Button>
         }
       />
 
-      {/* Filters */}
+      {/* Filtros */}
       <Card>
-        <CardContent className="pt-6">
-          <form className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+        <CardContent className="pt-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Input
-              placeholder="Buscar ID, usuário, motivo..."
+              label="Buscar"
+              placeholder="ID, usuário ou motivo…"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="lg:col-span-2"
             />
             <Select
               label="Ação"
-              options={[{ value: '', label: 'Todas' }, 'CREATE', 'UPDATE', 'DELETE', 'RESTORE', 'TRANSFER'].map(a => ({ value: a, label: a ? ACTION_LABELS[a as AuditAction] : 'Todas' }))}
+              options={[
+                { value: '', label: 'Todas' },
+                { value: 'CREATE', label: 'Criação' },
+                { value: 'UPDATE', label: 'Atualização' },
+                { value: 'DELETE', label: 'Exclusão' },
+                { value: 'RESTORE', label: 'Restauração' },
+                { value: 'TRANSFER', label: 'Transferência' },
+              ]}
               value={selectedAction}
-              onChange={e => setSelectedAction(e.target.value as AuditAction)}
+              onChange={e => setSelectedAction(e.target.value as AuditAction | '')}
             />
             <Select
               label="Entidade"
@@ -182,39 +206,51 @@ export function Audit() {
                 { value: 'EXPENSE', label: 'Despesa' },
                 { value: 'TRANSFER', label: 'Transferência' },
                 { value: 'MEMBER', label: 'Integrante' },
-                { value: 'MEMBER_PAYMENT', label: 'Pagamento Integrante' },
+                { value: 'MEMBER_PAYMENT', label: 'Pagamento de integrante' },
                 { value: 'ACCOUNT', label: 'Conta' },
                 { value: 'CATEGORY', label: 'Categoria' },
                 { value: 'USER', label: 'Usuário' },
+                { value: 'FIXED_EXPENSE', label: 'Despesa fixa' },
               ]}
               value={selectedEntity}
               onChange={e => setSelectedEntity(e.target.value)}
             />
-            <div className="flex items-end gap-2">
-              <DatePicker
-                label="Data Inicial"
-                value={dateRange.start}
-                onChange={e => setDateRange(prev => ({ ...prev, start: e.target.value }))}
-              />
-            </div>
-            <div className="flex items-end gap-2">
-              <DatePicker
-                label="Data Final"
-                value={dateRange.end}
-                onChange={e => setDateRange(prev => ({ ...prev, end: e.target.value }))}
-              />
-            </div>
-          </form>
+            <DatePicker label="Data inicial" value={startDate} onChange={e => setStartDate(e.target.value)} />
+            <DatePicker label="Data final" value={endDate} onChange={e => setEndDate(e.target.value)} />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-text-secondary" role="status" aria-live="polite">
+              {logs.length} registro(s) · mostrando os mais recentes (limite 500)
+            </p>
+            {hasFilters && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                Limpar filtros
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
 
-      {/* Table */}
+      {/* Tabela */}
       <Card>
-        <CardContent>
+        <CardContent className="p-0 sm:p-0">
           {isLoading ? (
-            <div className="py-8 text-center text-text-muted">Carregando...</div>
+            <div className="space-y-2 p-5" aria-busy="true" aria-label="Carregando auditoria">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-12 animate-pulse rounded-lg bg-surface-2" />
+              ))}
+            </div>
+          ) : loadError ? (
+            <div className="empty-state" role="alert">
+              <AlertCircle className="empty-state-icon text-danger" aria-hidden="true" />
+              <p className="empty-state-title">Erro ao carregar</p>
+              <p className="empty-state-desc">{loadError}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadLogs()}>
+                Tentar novamente
+              </Button>
+            </div>
           ) : (
-            <ScrollArea className="h-[500px]">
+            <ScrollArea className="h-[520px]">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -224,30 +260,45 @@ export function Audit() {
                     <TableHead>ID</TableHead>
                     <TableHead>Usuário</TableHead>
                     <TableHead>Motivo</TableHead>
-                    <TableHead className="w-16">Detalhes</TableHead>
+                    <TableHead className="sticky right-0 z-10 w-16 bg-surface-1 text-right shadow-[-12px_0_16px_-12px_rgba(0,0,0,0.8)]">Detalhes</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {logs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-8 text-text-muted">
-                        Nenhum registro de auditoria encontrado
+                      <TableCell colSpan={7} className="py-4">
+                        <div className="empty-state">
+                          <ShieldCheck className="empty-state-icon" aria-hidden="true" />
+                          <p className="empty-state-title">Nenhum registro encontrado</p>
+                          <p className="empty-state-desc">
+                            {hasFilters
+                              ? 'Ajuste os filtros para ver outros registros.'
+                              : 'Toda alteração financeira será registrada aqui.'}
+                          </p>
+                          {hasFilters && (
+                            <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                              Limpar filtros
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   ) : (
                     logs.map(log => (
                       <TableRow key={log.id}>
-                        <TableCell className="text-text-secondary whitespace-nowrap">
+                        <TableCell className="whitespace-nowrap text-text-secondary">
                           {new Date(log.createdAt).toLocaleString('pt-BR')}
                         </TableCell>
                         <TableCell>{getActionBadge(log.action)}</TableCell>
                         <TableCell>{getEntityBadge(log.entityType)}</TableCell>
-                        <TableCell className="font-mono text-text-secondary text-sm">{log.entityId.slice(0, 8)}...</TableCell>
+                        <TableCell className="font-mono text-sm text-text-secondary">
+                          <span title={log.entityId}>{log.entityId.slice(0, 8)}…</span>
+                        </TableCell>
                         <TableCell className="text-text-secondary">{getUserName(log.userId)}</TableCell>
-                        <TableCell className="text-text-muted max-w-xs truncate">{log.reason || '-'}</TableCell>
-                        <TableCell>
-                          <Button variant="ghost" size="icon" onClick={() => setSelectedLog(log)} aria-label="Ver detalhes">
-                            <Eye className="w-4 h-4" />
+                        <TableCell className="max-w-xs truncate text-text-muted">{log.reason || '—'}</TableCell>
+                        <TableCell className="sticky right-0 z-10 bg-surface-1 shadow-[-12px_0_16px_-12px_rgba(0,0,0,0.8)]">
+                          <Button variant="ghost" size="icon" onClick={() => setSelectedLog(log)} aria-label="Ver detalhes do registro" title="Ver detalhes">
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -260,14 +311,14 @@ export function Audit() {
         </CardContent>
       </Card>
 
-      {/* Detail Modal */}
+      {/* Detalhes */}
       <Modal
         open={!!selectedLog}
         onOpenChange={() => setSelectedLog(null)}
-        title="Detalhes da Auditoria"
+        title="Detalhes do registro"
         size="lg"
       >
-        <AuditDetailView log={selectedLog!} users={users} onClose={() => setSelectedLog(null)} />
+        {selectedLog && <AuditDetailView log={selectedLog} users={users} onClose={() => setSelectedLog(null)} />}
       </Modal>
     </div>
   );
@@ -287,63 +338,50 @@ function AuditDetailView({ log, users, onClose }: AuditDetailViewProps) {
     return JSON.stringify(data, null, 2);
   };
 
+  const fields: { label: string; value: React.ReactNode }[] = [
+    { label: 'ID do registro', value: <span className="break-all font-mono text-sm">{log.id}</span> },
+    { label: 'Data/Hora', value: new Date(log.createdAt).toLocaleString('pt-BR') },
+    { label: 'Ação', value: getActionBadge(log.action) },
+    { label: 'Entidade', value: getEntityBadge(log.entityType) },
+    { label: 'ID da entidade', value: <span className="break-all font-mono text-sm">{log.entityId}</span> },
+    { label: 'Usuário', value: user?.name || log.userId },
+    { label: 'IP', value: log.ipAddress || '—' },
+    { label: 'User agent', value: <span className="break-all text-xs text-text-muted">{log.userAgent || '—'}</span> },
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <p className="text-sm font-medium text-text-secondary">ID do Log</p>
-          <p className="font-mono text-sm text-text-primary">{log.id}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">Data/Hora</p>
-          <p className="text-text-primary">{new Date(log.createdAt).toLocaleString('pt-BR')}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">Ação</p>
-          <p className="text-text-primary">{getActionBadge(log.action)}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">Entidade</p>
-          <p className="text-text-primary">{getEntityBadge(log.entityType)}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">ID da Entidade</p>
-          <p className="font-mono text-sm text-text-primary">{log.entityId}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">Usuário</p>
-          <p className="text-text-primary">{user?.name || log.userId}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">IP</p>
-          <p className="font-mono text-sm text-text-primary">{log.ipAddress}</p>
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary">User Agent</p>
-          <p className="font-mono text-xs text-text-muted truncate max-w-xs">{log.userAgent}</p>
-        </div>
-      </div>
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {fields.map(field => (
+          <div key={field.label}>
+            <dt className="text-sm font-medium text-text-secondary">{field.label}</dt>
+            <dd className="mt-1 text-text-primary">{field.value}</dd>
+          </div>
+        ))}
+      </dl>
 
       {log.reason && (
         <div>
-          <p className="text-sm font-medium text-text-secondary mb-2">Motivo</p>
-          <p className="text-text-secondary">{log.reason}</p>
+          <p className="mb-2 text-sm font-medium text-text-secondary">Motivo</p>
+          <p className="text-sm text-text-secondary">{log.reason}</p>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <p className="text-sm font-medium text-text-secondary mb-2">Dados Anteriores</p>
-          <pre className="bg-primary border border-border rounded-lg p-4 text-xs text-text-secondary overflow-x-auto max-h-64">{formatJson(log.oldData)}</pre>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="min-w-0">
+          <p className="mb-2 text-sm font-medium text-text-secondary">Dados anteriores</p>
+          <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-primary p-4 text-xs text-text-secondary">{formatJson(log.oldData)}</pre>
         </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary mb-2">Dados Novos</p>
-          <pre className="bg-primary border border-border rounded-lg p-4 text-xs text-text-secondary overflow-x-auto max-h-64">{formatJson(log.newData)}</pre>
+        <div className="min-w-0">
+          <p className="mb-2 text-sm font-medium text-text-secondary">Dados novos</p>
+          <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-primary p-4 text-xs text-text-secondary">{formatJson(log.newData)}</pre>
         </div>
       </div>
 
-      <div className="flex justify-end gap-3 pt-4 border-t border-border">
-        <Button variant="primary" onClick={onClose}>Fechar</Button>
+      <div className="flex justify-end border-t border-border pt-4">
+        <Button variant="primary" onClick={onClose}>
+          Fechar
+        </Button>
       </div>
     </div>
   );

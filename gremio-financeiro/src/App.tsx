@@ -1,16 +1,12 @@
 ﻿// ===== MAIN APP =====
 import * as React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AlertCircle, Database, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { MainLayout } from './components/layout/MainLayout';
 import { initializeLocalDatabase, startSharedSync } from './db';
-import {
-  getCloudSyncStatus,
-  subscribeCloudDataChanges,
-  subscribeCloudSyncStatus,
-} from './db/cloudSync';
+import { subscribeCloudDataChanges } from './db/cloudSync';
 import { runMonthlyBilling } from './lib/billing';
 import { runFixedExpenses } from './lib/fixedExpenses';
 
@@ -40,15 +36,18 @@ const queryClient = new QueryClient({
 let databaseInitialization: Promise<void> | undefined;
 let cloudSyncStarted = false;
 
+function extractErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return 'Erro inesperado ao conectar ao banco.';
+}
+
 function AppRoutes() {
-  const location = useLocation();
-  const isPublicPanel = location.pathname.startsWith('/painel');
   const [isReady, setIsReady] = React.useState(false);
   const [initializationError, setInitializationError] = React.useState('');
   const [retryCount, setRetryCount] = React.useState(0);
-  const [cloudStatus, setCloudStatus] = React.useState(getCloudSyncStatus());
-
-  React.useEffect(() => subscribeCloudSyncStatus(setCloudStatus), []);
 
   React.useEffect(() => {
     let active = true;
@@ -80,13 +79,7 @@ function AppRoutes() {
         databaseInitialization = undefined;
         if (active) {
           console.error('Erro ao inicializar banco:', error);
-          const message =
-            error instanceof Error
-              ? error.message
-              : error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string'
-                ? (error as { message: string }).message
-                : 'Erro inesperado ao conectar ao banco.';
-          setInitializationError(message);
+          setInitializationError(extractErrorMessage(error));
         }
       }
     };
@@ -112,11 +105,11 @@ function AppRoutes() {
   if (!isReady) {
     return (
       <main className="min-h-screen bg-primary px-5 py-12 text-text-primary">
-        <section className="mx-auto mt-12 max-w-xl rounded-xl border border-border bg-secondary p-6 shadow-soft sm:mt-24 sm:p-8">
-          <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-info/30 bg-info/10 text-info">
+        <section className="animate-fade-in-up mx-auto mt-12 w-full max-w-xl rounded-2xl border border-border bg-surface-1 p-6 shadow-soft-lg sm:mt-24 sm:p-8">
+          <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl border border-info/30 bg-info/10 text-info">
             {initializationError ? <AlertCircle className="h-6 w-6" /> : <Database className="h-6 w-6" />}
           </div>
-          <h1 className="text-xl font-semibold">
+          <h1 className="font-display text-xl font-bold tracking-tight">
             {initializationError ? 'Não foi possível conectar o banco' : 'Conectando ao banco compartilhado'}
           </h1>
           <p className="mt-2 text-sm leading-6 text-text-secondary">
@@ -124,14 +117,21 @@ function AppRoutes() {
               ? 'O sistema não abriu para evitar que novos dados fiquem salvos apenas neste dispositivo.'
               : 'Aguarde enquanto os dados do Firebase são carregados.'}
           </p>
+          {!initializationError && (
+            <div className="mt-6 space-y-2" aria-hidden="true">
+              <div className="h-3 w-3/4 animate-pulse rounded bg-surface-2" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-surface-2" />
+              <div className="h-3 w-2/3 animate-pulse rounded bg-surface-2" />
+            </div>
+          )}
           {initializationError && (
             <>
               <p className="mt-4 break-words rounded-lg border border-danger/30 bg-danger/10 p-3 text-sm text-danger-light" role="alert">
                 {initializationError}
               </p>
-              <div className="mt-5 space-y-2 text-sm text-text-secondary">
-                <p>No Firebase Console, crie o <strong>Firestore Database</strong> e libere as regras para o app.</p>
-                <p>Na Vercel, confira as variáveis <code>VITE_FIREBASE_*</code> (ou use a configuração padrão do projeto) e faça um novo deploy.</p>
+              <div className="mt-5 space-y-2 text-sm leading-relaxed text-text-secondary">
+                <p>No Firebase Console, crie o <strong className="text-text-primary">Firestore Database</strong> e libere as regras para o app.</p>
+                <p>Na Vercel, confira as variáveis <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-text-primary">VITE_FIREBASE_*</code> (ou use a configuração padrão do projeto) e faça um novo deploy.</p>
               </div>
               <Button className="mt-6" variant="primary" onClick={() => setRetryCount(value => value + 1)}>
                 <RefreshCw className="h-4 w-4" />
@@ -145,43 +145,29 @@ function AppRoutes() {
   }
 
   return (
-    <>
-      {!isPublicPanel && (
-        <div
-          className={`fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border bg-secondary p-3 text-sm shadow-soft-lg sm:max-w-md ${
-            cloudStatus.state === 'error' ? 'border-danger/40 text-danger-light' : 'border-border text-text-secondary'
-          }`}
-          role={cloudStatus.state === 'error' ? 'alert' : 'status'}
-          aria-live="polite"
-        >
-          {cloudStatus.state === 'error' ? 'Sincronização com problema: ' : ''}
-          {cloudStatus.message}
-        </div>
-      )}
-      <Routes>
-        <Route element={<MainLayout />}>
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/entries" element={<Entries />} />
-          <Route path="/expenses" element={<Expenses />} />
-          <Route path="/movements" element={<Movements />} />
-          <Route path="/accounts" element={<Accounts />} />
-          <Route path="/members" element={<Members />} />
-          <Route path="/audit" element={<Audit />} />
-          <Route path="/settings" element={<Settings />} />
-        </Route>
-        <Route
-          path="/painel"
-          element={
-            <React.Suspense fallback={<div className="min-h-screen bg-primary px-4 py-12 text-center text-sm text-text-muted">Carregando painel...</div>}>
-              <PublicPanel />
-            </React.Suspense>
-          }
-        />
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
-    </>
+    <Routes>
+      <Route element={<MainLayout />}>
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/reports" element={<Reports />} />
+        <Route path="/entries" element={<Entries />} />
+        <Route path="/expenses" element={<Expenses />} />
+        <Route path="/movements" element={<Movements />} />
+        <Route path="/accounts" element={<Accounts />} />
+        <Route path="/members" element={<Members />} />
+        <Route path="/audit" element={<Audit />} />
+        <Route path="/settings" element={<Settings />} />
+      </Route>
+      <Route
+        path="/painel"
+        element={
+          <React.Suspense fallback={<div className="min-h-screen bg-primary px-4 py-12 text-center text-sm text-text-muted">Carregando painel…</div>}>
+            <PublicPanel />
+          </React.Suspense>
+        }
+      />
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
   );
 }
 

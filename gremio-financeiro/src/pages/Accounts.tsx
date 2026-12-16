@@ -1,13 +1,14 @@
 // ===== ACCOUNTS PAGE =====
 import * as React from 'react';
 import { useState } from 'react';
-import { Plus, Edit, Trash, Wallet, CreditCard, Smartphone, Building, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
-import { Button, Input, Select, Badge, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, Switch, Label } from '../components/ui';
+import { Plus, Edit, Trash, Wallet, CreditCard, Smartphone, Building, RefreshCw, FileText } from 'lucide-react';
+import { Button, Badge, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Modal, Switch, Label } from '../components/ui';
 import { PageHeader } from '../components/layout';
-import { useAccounts, useCreateAccount, useUpdateAccount, useDeleteAccount, useRecalculateAccountBalances, useEntries, useExpenses, useTransfers } from '../hooks/useFinancialData';
+import { useAccounts, useUpdateAccount, useDeleteAccount, useRecalculateAccountBalances, useEntries, useExpenses, useTransfers } from '../hooks/useFinancialData';
 import { formatBRL, formatDateBR } from '../db';
 import { AccountForm } from '../components/forms';
-import type { Account, Entry, Expense, Transfer } from '../types';
+import type { Account } from '../types';
+import { cn } from '../utils/cn';
 
 const ACCOUNT_TYPE_ICONS = {
   CASH: Wallet,
@@ -31,7 +32,6 @@ export function Accounts() {
   const [message, setMessage] = useState('');
 
   const { data: accounts, isLoading } = useAccounts();
-  const createAccount = useCreateAccount();
   const updateAccount = useUpdateAccount();
   const deleteAccount = useDeleteAccount();
   const recalculate = useRecalculateAccountBalances();
@@ -91,47 +91,59 @@ export function Accounts() {
     }
   };
 
-  const getTotalBalance = () => {
-    return accounts?.reduce((sum, a) => sum + a.balance, 0) || 0;
-  };
+  const totalBalance = accounts?.reduce((sum, a) => sum + a.balance, 0) || 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Caixa"
         title="Contas e Caixa"
         description="O saldo de cada conta é calculado pelo dinheiro inicial + entradas − despesas e transferências."
         actions={
           <Button variant="primary" onClick={handleOpenCreate}>
-            <Plus className="w-4 h-4 mr-2" />
-            Nova Conta
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Nova conta
           </Button>
         }
       />
 
-      {/* Total Balance */}
-      <Card>
+      {/* Saldo consolidado */}
+      <Card className="animate-fade-in-up">
         <CardContent className="pt-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="text-center sm:text-left">
-              <p className="text-sm font-medium text-text-secondary">Saldo Total Consolidado</p>
-              <p className="text-4xl font-bold text-text-primary mt-1">{formatBRL(getTotalBalance())}</p>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-text-secondary">Saldo total consolidado</p>
+              <p className={cn('mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl', totalBalance < 0 ? 'text-danger' : 'text-text-primary')}>
+                {formatBRL(totalBalance)}
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                {(accounts?.length || 0)} conta(s) ativa(s) somadas · saldo negativo em vermelho indica atenção.
+              </p>
             </div>
-            <Button variant="outline" size="sm" onClick={handleRecalculate} disabled={recalculate.isPending}>
-              <RefreshCw className={`w-4 h-4 mr-2 ${recalculate.isPending ? 'animate-spin' : ''}`} />
-              {recalculate.isPending ? 'Recalculando...' : 'Recalcular'}
+            <Button variant="outline" size="sm" onClick={handleRecalculate} disabled={recalculate.isPending} loading={recalculate.isPending}>
+              <RefreshCw className={cn('h-4 w-4', recalculate.isPending && 'animate-spin')} aria-hidden="true" />
+              Recalcular saldos
             </Button>
           </div>
-          {message && <p className="mt-3 text-sm text-text-secondary">{message}</p>}
+          {message && (
+            <p className="mt-4 rounded-lg border border-border bg-surface-2/50 px-3 py-2.5 text-sm text-text-secondary" role="status">
+              {message}
+            </p>
+          )}
         </CardContent>
       </Card>
 
-      {/* Accounts List */}
+      {/* Lista de contas */}
       <Card>
-        <CardContent>
+        <CardContent className="p-0 sm:p-0">
           {isLoading ? (
-            <div className="py-8 text-center text-text-muted">Carregando...</div>
+            <div className="space-y-2 p-5" aria-busy="true" aria-label="Carregando contas">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="h-16 animate-pulse rounded-lg bg-surface-2" />
+              ))}
+            </div>
           ) : (
-            <ScrollArea className="h-[400px]">
+            <ScrollArea className="h-auto max-h-[560px]">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -139,14 +151,21 @@ export function Accounts() {
                     <TableHead>Tipo</TableHead>
                     <TableHead>Saldo</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="sticky right-0 z-10 w-32 bg-secondary text-right shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">Ações</TableHead>
+                    <TableHead className="sticky right-0 z-10 w-32 bg-surface-1 text-right shadow-[-12px_0_16px_-12px_rgba(0,0,0,0.8)]">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {accounts?.length === 0 ? (
+                  {(accounts?.length || 0) === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center py-8 text-text-muted">
-                        Nenhuma conta cadastrada
+                      <TableCell colSpan={5} className="py-4">
+                        <div className="empty-state">
+                          <Wallet className="empty-state-icon" aria-hidden="true" />
+                          <p className="empty-state-title">Nenhuma conta cadastrada</p>
+                          <p className="empty-state-desc">Crie a primeira conta para começar a registrar entradas e despesas.</p>
+                          <Button type="button" variant="primary" size="sm" onClick={handleOpenCreate}>
+                            <Plus className="h-4 w-4" aria-hidden="true" /> Nova conta
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -156,12 +175,12 @@ export function Accounts() {
                         <TableRow key={account.id}>
                           <TableCell>
                             <div className="flex items-center gap-3">
-                              <div className="p-2 rounded-xl bg-tertiary">
-                                <Icon className="w-5 h-5 text-text-secondary" />
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-text-secondary">
+                                <Icon className="h-5 w-5" aria-hidden="true" />
                               </div>
-                              <div>
-                                <p className="font-medium text-text-primary">{account.name}</p>
-                                {account.description && <p className="text-xs text-text-muted">{account.description}</p>}
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-text-primary">{account.name}</p>
+                                {account.description && <p className="truncate text-xs text-text-muted">{account.description}</p>}
                               </div>
                             </div>
                           </TableCell>
@@ -169,7 +188,9 @@ export function Accounts() {
                             <Badge variant="info">{ACCOUNT_TYPE_LABELS[account.type]}</Badge>
                           </TableCell>
                           <TableCell>
-                            <p className="font-mono font-medium text-text-primary">{formatBRL(account.balance)}</p>
+                            <p className={cn('font-mono font-semibold', account.balance < 0 ? 'text-danger' : 'text-text-primary')}>
+                              {formatBRL(account.balance)}
+                            </p>
                             <p className="mt-0.5 text-[11px] leading-tight text-text-muted">
                               Inicial {formatBRL(account.initialBalance)} · +{formatBRL(account.income + account.transferIn)} · −{formatBRL(account.expense + account.transferOut)}
                             </p>
@@ -182,22 +203,23 @@ export function Accounts() {
                                 onCheckedChange={async (checked) => {
                                   await updateAccount.mutateAsync({ id: account.id, data: { isActive: checked } });
                                 }}
+                                aria-label={`Conta ${account.name} ${account.isActive ? 'ativa' : 'inativa'}`}
                               />
-                              <Label htmlFor={`status-${account.id}`} className="text-sm text-text-secondary cursor-pointer">
+                              <Label htmlFor={`status-${account.id}`} className="cursor-pointer text-sm text-text-secondary">
                                 {account.isActive ? 'Ativa' : 'Inativa'}
                               </Label>
                             </div>
                           </TableCell>
-                          <TableCell className="sticky right-0 z-10 bg-secondary shadow-[-6px_0_12px_-8px_rgba(0,0,0,0.8)]">
+                          <TableCell className="sticky right-0 z-10 bg-surface-1 shadow-[-12px_0_16px_-12px_rgba(0,0,0,0.8)]">
                             <div className="flex items-center justify-end gap-1">
-                              <Button variant="ghost" size="icon" onClick={() => handleOpenStatement(account)} aria-label="Ver extrato">
-                                <ChevronDown className="w-4 h-4" />
+                              <Button variant="ghost" size="icon" onClick={() => handleOpenStatement(account)} aria-label={`Ver extrato de ${account.name}`} title="Ver extrato">
+                                <FileText className="h-4 w-4" aria-hidden="true" />
                               </Button>
-                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label="Editar conta" title="Editar conta">
-                                <Edit className="w-4 h-4" />
+                              <Button variant="ghost" size="icon" onClick={() => handleOpenEdit(account)} aria-label={`Editar ${account.name}`} title="Editar conta">
+                                <Edit className="h-4 w-4" aria-hidden="true" />
                               </Button>
-                              <Button variant="ghost" size="icon" onClick={() => handleOpenDelete(account)} aria-label="Excluir" className="text-danger hover:text-danger">
-                                <Trash className="w-4 h-4" />
+                              <Button variant="ghost" size="icon" onClick={() => handleOpenDelete(account)} aria-label={`Excluir ${account.name}`} title="Excluir" className="text-danger hover:text-danger">
+                                <Trash className="h-4 w-4" aria-hidden="true" />
                               </Button>
                             </div>
                           </TableCell>
@@ -212,11 +234,12 @@ export function Accounts() {
         </CardContent>
       </Card>
 
-      {/* Create/Edit Modal */}
+      {/* Nova/Editar conta */}
       <Modal
         open={showForm}
         onOpenChange={setShowForm}
-        title={editingAccount ? 'Editar Conta' : 'Nova Conta'}
+        title={editingAccount ? 'Editar conta' : 'Nova conta'}
+        description={editingAccount ? 'Atualize nome, tipo e saldo inicial.' : 'Crie um caixa, conta bancária ou chave PIX.'}
         size="lg"
       >
         <AccountForm
@@ -226,35 +249,38 @@ export function Accounts() {
         />
       </Modal>
 
-      {/* Delete Modal */}
+      {/* Excluir conta */}
       <Modal
         open={!!deletingAccount}
         onOpenChange={handleCloseDelete}
-        title="Confirmar Exclusão"
+        title="Excluir conta?"
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-text-secondary">
-            Tem certeza que deseja excluir a conta <strong>{deletingAccount?.name}</strong>?
+          <p className="text-sm leading-relaxed text-text-secondary">
+            Tem certeza que deseja excluir a conta <strong className="text-text-primary">{deletingAccount?.name}</strong>?
           </p>
-          <p className="text-sm text-danger">
+          <p className="text-sm text-danger-light">
             Esta ação não pode ser desfeita. Só é possível excluir contas sem movimentações.
           </p>
-          <div className="flex justify-end gap-3 pt-4 border-t border-border">
+          <div className="flex justify-end gap-3 border-t border-border pt-4">
             <Button variant="outline" onClick={handleCloseDelete}>Cancelar</Button>
-            <Button variant="danger" onClick={handleConfirmDelete}>Excluir</Button>
+            <Button variant="danger" onClick={handleConfirmDelete} loading={deleteAccount.isPending}>
+              Excluir
+            </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Statement Modal */}
+      {/* Extrato */}
       <Modal
         open={!!viewingStatement}
         onOpenChange={handleCloseStatement}
-        title={`Extrato: ${viewingStatement?.name}`}
+        title={`Extrato: ${viewingStatement?.name || ''}`}
+        description="Saldo corrido logo após cada lançamento. Itens futuros aparecem como agendados."
         size="xl"
       >
-        <AccountStatement account={viewingStatement!} onClose={handleCloseStatement} />
+        {viewingStatement && <AccountStatement account={viewingStatement} />}
       </Modal>
     </div>
   );
@@ -262,10 +288,9 @@ export function Accounts() {
 
 interface AccountStatementProps {
   account: Account;
-  onClose: () => void;
 }
 
-function AccountStatement({ account, onClose }: AccountStatementProps) {
+function AccountStatement({ account }: AccountStatementProps) {
   const { data: entries } = useEntries({ accountId: account.id });
   const { data: expenses } = useExpenses({ accountId: account.id });
   const { data: allTransfers } = useTransfers();
@@ -311,28 +336,30 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
     (allTransfers?.filter(t => t.fromAccountId === account.id).reduce((s, t) => s + t.amount, 0) || 0);
 
   return (
-    <div className="space-y-4 max-h-[60vh] overflow-y-auto">
-      {/* Summary */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4 bg-tertiary/50 rounded-lg">
+    <div className="space-y-4">
+      {/* Resumo */}
+      <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-surface-2/40 p-4 md:grid-cols-4">
         <div>
-          <p className="text-sm text-text-muted">Saldo Inicial</p>
-          <p className="font-medium text-text-primary">{formatBRL(account.initialBalance ?? 0)}</p>
+          <p className="text-xs text-text-muted">Saldo inicial</p>
+          <p className="mt-0.5 font-mono font-medium text-text-primary">{formatBRL(account.initialBalance ?? 0)}</p>
         </div>
         <div>
-          <p className="text-sm text-text-muted">Total Entradas</p>
-          <p className="font-medium text-success">+{formatBRL(totalIn)}</p>
+          <p className="text-xs text-text-muted">Total entradas</p>
+          <p className="mt-0.5 font-mono font-medium text-success">+{formatBRL(totalIn)}</p>
         </div>
         <div>
-          <p className="text-sm text-text-muted">Total Saídas</p>
-          <p className="font-medium text-danger">-{formatBRL(totalOut)}</p>
+          <p className="text-xs text-text-muted">Total saídas</p>
+          <p className="mt-0.5 font-mono font-medium text-danger">-{formatBRL(totalOut)}</p>
         </div>
         <div>
-          <p className="text-sm text-text-muted">Saldo Atual</p>
-          <p className="font-bold text-text-primary">{formatBRL(account.balance)}</p>
+          <p className="text-xs text-text-muted">Saldo atual</p>
+          <p className={cn('mt-0.5 font-mono font-bold', account.balance < 0 ? 'text-danger' : 'text-text-primary')}>
+            {formatBRL(account.balance)}
+          </p>
         </div>
       </div>
 
-      {/* Movements */}
+      {/* Movimentações */}
       <ScrollArea className="h-[400px]">
         <Table>
           <TableHeader>
@@ -341,52 +368,49 @@ function AccountStatement({ account, onClose }: AccountStatementProps) {
               <TableHead>Descrição</TableHead>
               <TableHead>Tipo</TableHead>
               <TableHead className="text-right">Valor</TableHead>
-              <TableHead>Saldo</TableHead>
+              <TableHead>Saldo após</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {movements.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-8 text-text-muted">
-                  Nenhuma movimentação nesta conta
+                <TableCell colSpan={5} className="py-8 text-center text-text-muted">
+                  Nenhuma movimentação nesta conta.
                 </TableCell>
               </TableRow>
             ) : (
-              movements.map((m) => {
-                let amount = 0;
+              movements.map(m => {
                 let typeLabel = '';
                 let typeColor = '';
-                
+
                 if (m.type === 'entry') {
-                  amount = m.amount;
                   typeLabel = 'Entrada';
                   typeColor = 'text-success';
                 } else if (m.type === 'expense') {
-                  amount = m.amount;
                   typeLabel = 'Despesa';
                   typeColor = 'text-danger';
                 } else if (m.type === 'transfer_in') {
-                  amount = m.amount;
-                  typeLabel = 'Transferência Recebida';
+                  typeLabel = 'Transferência recebida';
                   typeColor = 'text-info';
                 } else {
-                  amount = m.amount;
-                  typeLabel = 'Transferência Enviada';
+                  typeLabel = 'Transferência enviada';
                   typeColor = 'text-warning';
                 }
 
                 return (
-                  <TableRow key={`${m.type}-${m.id}`} className={m.isFuture ? 'opacity-70' : undefined}>
-                    <TableCell className="text-text-secondary">
+                  <TableRow key={`${m.type}-${m.id}`} className={cn(m.isFuture && 'opacity-70')}>
+                    <TableCell className="whitespace-nowrap text-text-secondary">
                       {formatDateBR(m.date)}
-                      {m.isFuture && <span className="ml-2 text-[11px] text-warning">(agendada)</span>}
+                      {m.isFuture && (
+                        <Badge variant="warning" className="ml-2">Agendada</Badge>
+                      )}
                     </TableCell>
-                    <TableCell className="font-medium">{m.description}</TableCell>
-                    <TableCell><span className={typeColor}>{typeLabel}</span></TableCell>
-                    <TableCell className={`text-right font-mono font-medium ${typeColor}`}>
-                      {['entry', 'transfer_in'].includes(m.type) ? '+' : '-'}{formatBRL(amount)}
+                    <TableCell className="font-medium text-text-primary">{m.description}</TableCell>
+                    <TableCell><span className={cn('text-sm font-medium', typeColor)}>{typeLabel}</span></TableCell>
+                    <TableCell className={cn('text-right font-mono font-semibold', typeColor)}>
+                      {['entry', 'transfer_in'].includes(m.type) ? '+' : '-'}{formatBRL(m.amount)}
                     </TableCell>
-                    <TableCell className="font-mono text-text-secondary">
+                    <TableCell className="running-balance font-mono text-sm text-text-secondary">
                       {m.balanceAfter === null ? '—' : formatBRL(m.balanceAfter)}
                     </TableCell>
                   </TableRow>

@@ -1,142 +1,193 @@
 // ===== REPORTS PAGE =====
 import * as React from 'react';
 import { useState } from 'react';
-import { Calendar, Download, FileText, BarChart2, Users, Printer } from 'lucide-react';
-import { Button, Input, Select, Card, CardContent, CardHeader, CardTitle, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Tabs, TabsList, TabsTrigger, TabsContent, DatePicker, Badge } from '../components/ui';
+import { Download, FileText, Printer, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, PenLine } from 'lucide-react';
+import { Button, Select, Card, CardContent, CardHeader, CardTitle, CardDescription, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Tabs, TabsList, TabsTrigger, TabsContent, DatePicker, Badge } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import { PaymentHistoryPanel, getPaymentHistoryMonths } from '../components/PaymentHistoryPanel';
-import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useMembers, useMemberPaymentStatus, useMemberPayments } from '../hooks/useFinancialData';
+import { useEntries, useExpenses, useTransfers, useAccounts, useCategories, useMembers, useMemberPaymentStatus, useMemberPayments, useMonthlyEvolution, useCategoryExpenses } from '../hooks/useFinancialData';
+import { BarChart, DonutChart } from '../components/charts';
 import { formatBRL, formatDateBR, formatMonthYear, getCurrentMonthYear } from '../db';
 import { downloadCsv } from '../lib/export';
-import type { Entry, Expense, Transfer, Account, Category, Member } from '../types';
+import type { Entry, Expense, Transfer, Account, Member } from '../types';
 import { militaryRankLabel } from '../types';
+import { cn } from '../utils/cn';
+import { CURRENT_USER } from '../lib/currentUser';
+
+type ReportType = 'general' | 'accountability' | 'members' | 'history';
+type MovementFilter = 'all' | 'entry' | 'expense' | 'transfer';
 
 interface ReportFilters {
-  startDate: string;
-  endDate: string;
   categoryId: string;
   accountId: string;
-  type: 'all' | 'entry' | 'expense' | 'transfer';
-  responsibleId: string;
+  type: MovementFilter;
+}
+
+/** Converte DD/MM/AAAA (DatePicker) para YYYY-MM-DD; texto já ISO volta como está. */
+function toIsoDate(value: string): string {
+  if (!value) return '';
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(value)) return value.split('/').reverse().join('-');
+  return value;
+}
+
+function monthStartIso(monthYear: string): string {
+  return `${monthYear}-01`;
+}
+
+function monthEndIso(monthYear: string): string {
+  const [year, month] = monthYear.split('-').map(Number);
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${monthYear}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function periodLabel(start?: string, end?: string): string {
+  const s = start ? formatDateBR(start) : 'início';
+  const e = end ? formatDateBR(end) : 'hoje';
+  return `${s} a ${e}`;
+}
+
+type ReportMovement =
+  | (Entry & { type: 'entry' })
+  | (Expense & { type: 'expense' })
+  | (Transfer & { type: 'transfer' });
+
+function movementDescription(m: ReportMovement): string {
+  if (m.type === 'transfer') {
+    return `Transferência: ${m.fromAccount?.name || 'Conta'} → ${m.toAccount?.name || 'Conta'}`;
+  }
+  return m.description;
+}
+
+function movementAccount(m: ReportMovement): string {
+  if (m.type === 'transfer') return `${m.fromAccount?.name || ''} → ${m.toAccount?.name || ''}`;
+  return m.account?.name || '—';
+}
+
+function TypeBadge({ type }: { type: MovementFilter | 'entry' | 'expense' | 'transfer' }) {
+  const variant = type === 'entry' ? 'success' : type === 'expense' ? 'danger' : 'warning';
+  const label = type === 'entry' ? 'Entrada' : type === 'expense' ? 'Despesa' : 'Transferência';
+  const Icon = type === 'entry' ? ArrowDownLeft : type === 'expense' ? ArrowUpRight : ArrowLeftRight;
+  return (
+    <Badge variant={variant} className="gap-1">
+      <Icon className="h-3 w-3" aria-hidden="true" />
+      {label}
+    </Badge>
+  );
 }
 
 export function Reports() {
-  const [filters, setFilters] = useState<ReportFilters>({
-    startDate: '',
-    endDate: '',
-    categoryId: '',
-    accountId: '',
-    type: 'all',
-    responsibleId: '',
-  });
-  const [reportType, setReportType] = useState<'general' | 'accountability' | 'members' | 'history'>('general');
-  const [generatedReport, setGeneratedReport] = useState<any>(null);
+  const currentMonth = React.useMemo(() => getCurrentMonthYear(), []);
+  const [filters, setFilters] = useState<ReportFilters>({ categoryId: '', accountId: '', type: 'all' });
+  const [reportType, setReportType] = useState<ReportType>('general');
+
+  const [periodStart, setPeriodStart] = useState(`${currentMonth}-01`);
+  const [periodEnd, setPeriodEnd] = useState(monthEndIso(currentMonth));
+
+  // Período aplicado (snapshot do botão Gerar) — só muda quando gera, não a cada tecla.
+  const [applied, setApplied] = useState<{ start: string; end: string } | null>(null);
+
+  const activeStart = applied?.start || periodStart;
+  const activeEnd = applied?.end || periodEnd;
+
+  const dateRange = activeStart && activeEnd ? { start: activeStart, end: activeEnd } : undefined;
 
   const { data: entries } = useEntries({
-    dateRange: filters.startDate && filters.endDate ? { start: filters.startDate, end: filters.endDate } : undefined,
+    dateRange,
     categoryId: filters.categoryId || undefined,
     accountId: filters.accountId || undefined,
   });
   const { data: expenses } = useExpenses({
-    dateRange: filters.startDate && filters.endDate ? { start: filters.startDate, end: filters.endDate } : undefined,
+    dateRange,
     categoryId: filters.categoryId || undefined,
     accountId: filters.accountId || undefined,
   });
   const { data: transfers } = useTransfers({
-    dateRange: filters.startDate && filters.endDate ? { start: filters.startDate, end: filters.endDate } : undefined,
+    dateRange,
     accountId: filters.accountId || undefined,
   });
   const { data: accounts } = useAccounts();
   const { data: categories } = useCategories();
-  const { data: members } = useMembers({ status: 'ACTIVE' });
+  const { data: activeMembers } = useMembers({ status: 'ACTIVE' });
   const { data: allMembers } = useMembers();
-  const { data: paymentStatus } = useMemberPaymentStatus(getCurrentMonthYear());
+  const { data: paymentStatus } = useMemberPaymentStatus(currentMonth);
   const { data: allPayments } = useMemberPayments();
+
+  const { data: evolution } = useMonthlyEvolution();
+  const { data: categoryExpenses } = useCategoryExpenses(currentMonth);
 
   const activeAccounts = accounts?.filter(a => a.isActive) || [];
   const allCategories = categories || [];
 
-  const handleFilterChange = (key: keyof ReportFilters, value: any) => {
+  const handleFilterChange = (key: keyof ReportFilters, value: string) => {
     setFilters(prev => ({ ...prev, [key]: value }));
   };
 
   const handleGenerateReport = () => {
-    setGeneratedReport(generateReportData());
+    const start = toIsoDate(periodStart);
+    const end = toIsoDate(periodEnd);
+    setApplied({ start, end });
+    setReportType('general');
   };
 
-  const generateReportData = () => {
-    const filteredEntries = entries?.filter(e => {
-      if (filters.type !== 'all' && filters.type !== 'entry') return false;
-      return true;
-    }) || [];
-    const filteredExpenses = expenses?.filter(e => {
-      if (filters.type !== 'all' && filters.type !== 'expense') return false;
-      return true;
-    }) || [];
-    const filteredTransfers = transfers?.filter(t => {
-      if (filters.type !== 'all' && filters.type !== 'transfer') return false;
-      return true;
-    }) || [];
+  const filteredEntries = (entries || []).filter(e => filters.type === 'all' || filters.type === 'entry');
+  const filteredExpenses = (expenses || []).filter(e => filters.type === 'all' || filters.type === 'expense');
+  const filteredTransfers = (transfers || []).filter(t => filters.type === 'all' || filters.type === 'transfer');
 
-    const totalIncome = filteredEntries.reduce((s, e) => s + e.amount, 0);
-    const totalExpense = filteredExpenses.reduce((s, e) => s + e.amount, 0);
-    const totalTransfersIn = filteredTransfers.filter(t => t.toAccountId).reduce((s, t) => s + t.amount, 0);
-    const totalTransfersOut = filteredTransfers.filter(t => t.fromAccountId).reduce((s, t) => s + t.amount, 0);
+  const movements: ReportMovement[] = [
+    ...filteredEntries.map(e => ({ ...e, type: 'entry' as const })),
+    ...filteredExpenses.map(e => ({ ...e, type: 'expense' as const })),
+    ...filteredTransfers.map(t => ({ ...t, type: 'transfer' as const })),
+  ].sort((a, b) => {
+    const byDate = new Date(a.date).getTime() - new Date(b.date).getTime();
+    if (byDate !== 0) return byDate;
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
 
-    // Get initial balance (before start date)
-    const startDate = filters.startDate || '2000-01-01';
-    const previousEntries = entries?.filter(e => e.date < startDate) || [];
-    const previousExpenses = expenses?.filter(e => e.date < startDate) || [];
-    const previousTransfersIn = transfers?.filter(t => t.date < startDate && t.toAccountId).reduce((s, t) => s + t.amount, 0) || 0;
-    const previousTransfersOut = transfers?.filter(t => t.date < startDate && t.fromAccountId).reduce((s, t) => s + t.amount, 0) || 0;
-    
-    const initialBalance = previousEntries.reduce((s, e) => s + e.amount, 0) - 
-      previousExpenses.reduce((s, e) => s + e.amount, 0) + 
-      previousTransfersIn - previousTransfersOut;
+  const totalIncome = filteredEntries.reduce((s, e) => s + e.amount, 0);
+  const totalExpense = filteredExpenses.reduce((s, e) => s + e.amount, 0);
+  const totalTransfersIn = filteredTransfers.reduce((s, t) => s + t.amount, 0);
+  const totalTransfersOut = filteredTransfers.reduce((s, t) => s + t.amount, 0);
 
-    const allMovements = [
-      ...filteredEntries.map(e => ({ ...e, type: 'entry' as const })),
-      ...filteredExpenses.map(e => ({ ...e, type: 'expense' as const })),
-      ...filteredTransfers.map(t => ({ ...t, type: 'transfer' as const }))
-    ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  // Saldo inicial do período: saldo atual menos o efeito do período filtrado.
+  // Transfers saem e entram de contas do próprio grêmio; o líquido zera, mas
+  // mantemos a conta explícita para o relatório bater com o extrato.
+  const currentBalance = (accounts || []).reduce((s, a) => s + a.balance, 0);
+  const initialBalance = currentBalance - totalIncome + totalExpense;
+  const finalBalance = initialBalance + totalIncome - totalExpense;
 
-    return {
-      period: { start: filters.startDate, end: filters.endDate },
-      initialBalance,
-      totalIncome,
-      totalExpense,
-      totalTransfers: totalTransfersIn - totalTransfersOut,
-      finalBalance: initialBalance + totalIncome - totalExpense + totalTransfersIn - totalTransfersOut,
-      movements: allMovements,
-      generatedAt: new Date().toISOString(),
-      generatedBy: 'Administrador',
-    };
+  const generatedReport = {
+    period: { start: activeStart, end: activeEnd },
+    initialBalance,
+    totalIncome,
+    totalExpense,
+    totalTransfers: totalTransfersIn - totalTransfersOut,
+    finalBalance,
+    movements,
   };
 
   const toCurrency = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 
-  const handleExportCsv = (kind: 'general' | 'accountability' | 'members' | 'history') => {
+  const handleExportCsv = (kind: ReportType) => {
     const filename = `relatorio-${kind}-${new Date().toISOString().slice(0, 10)}.csv`;
 
     if (kind === 'general') {
-      if (!generatedReport) return;
       downloadCsv(filename, [
         ['Relatório Geral'],
-        ['Período', `${generatedReport.period.start || 'início'} a ${generatedReport.period.end || 'hoje'}`],
+        ['Período', periodLabel(generatedReport.period.start, generatedReport.period.end)],
         ['Saldo inicial', toCurrency(generatedReport.initialBalance)],
         ['Total entradas', toCurrency(generatedReport.totalIncome)],
         ['Total despesas', toCurrency(generatedReport.totalExpense)],
-        ['Transferências', toCurrency(generatedReport.totalTransfers)],
+        ['Transferências (líquido)', toCurrency(generatedReport.totalTransfers)],
         ['Saldo final', toCurrency(generatedReport.finalBalance)],
         [],
         ['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor (R$)', 'Conta'],
-        ...generatedReport.movements.map((item: any) => [
+        ...generatedReport.movements.map(item => [
           item.date,
-          item.description,
-          item.category?.name || '',
-          item.type,
+          movementDescription(item),
+          item.type === 'transfer' ? 'Transferência' : item.category?.name || '',
+          item.type === 'entry' ? 'Entrada' : item.type === 'expense' ? 'Despesa' : 'Transferência',
           toCurrency(item.amount),
-          item.account?.name || (item.fromAccount ? `${item.fromAccount.name} → ${item.toAccount?.name || ''}` : ''),
+          movementAccount(item),
         ]),
       ]);
       return;
@@ -163,20 +214,15 @@ export function Reports() {
     }
 
     if (kind === 'accountability') {
-      const movements = [
-        ...(entries || []).map(item => ({ ...item, type: 'Entrada', categoryName: item.category?.name || '', accountName: item.account?.name || '' })),
-        ...(expenses || []).map(item => ({ ...item, type: 'Despesa', categoryName: item.category?.name || '', accountName: item.account?.name || '' })),
-        ...(transfers || []).map(item => ({ ...item, type: 'Transferência', categoryName: 'Transferência', accountName: `${item.fromAccount?.name || ''} → ${item.toAccount?.name || ''}` })),
-      ].sort((a, b) => a.date.localeCompare(b.date));
       downloadCsv(filename, [
         ['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor (R$)', 'Conta'],
         ...movements.map(item => [
           item.date,
-          'description' in item ? item.description : (item.notes || 'Transferência entre contas'),
-          item.categoryName,
-          item.type,
+          movementDescription(item),
+          item.type === 'transfer' ? 'Transferência' : item.category?.name || '',
+          item.type === 'entry' ? 'Entrada' : item.type === 'expense' ? 'Despesa' : 'Transferência',
           toCurrency(item.amount),
-          item.accountName,
+          movementAccount(item),
         ]),
       ]);
       return;
@@ -199,54 +245,57 @@ export function Reports() {
     window.print();
   };
 
-  const defaultStartDate = React.useMemo(() => {
-    const now = new Date();
-    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-    return firstDay.toISOString().split('T')[0];
-  }, []);
-
-  const defaultEndDate = React.useMemo(() => {
-    return new Date().toISOString().split('T')[0];
-  }, []);
+  const chartMonths = (evolution || []).filter(point => point.month <= currentMonth);
+  const donutData = (categoryExpenses || []).map(c => ({ name: c.name, value: c.value, color: c.color }));
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Sistema"
         title="Relatórios"
-        description="Gere relatórios em PDF e Excel para prestação de contas"
+        description="Relatório geral do período, prestação de contas mensal, contribuições e histórico — com exportação em CSV e impressão limpa."
+        actions={
+          <Button type="button" variant="primary" onClick={handleGenerateReport}>
+            <FileText className="h-4 w-4" aria-hidden="true" />
+            Gerar relatório
+          </Button>
+        }
       />
 
-      {/* Filters */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Filtros do Relatório</CardTitle>
+      {/* Filtros */}
+      <Card data-no-print>
+        <CardHeader className="pb-3">
+          <CardTitle>Filtros do relatório</CardTitle>
+          <CardDescription>
+            O período começa no primeiro dia do mês atual. Clique em “Gerar relatório” para aplicar.
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <form className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <DatePicker
-              label="Data Inicial"
-              value={filters.startDate || defaultStartDate}
-              onChange={e => handleFilterChange('startDate', e.target.value)}
+              label="Data inicial"
+              value={periodStart}
+              onChange={e => setPeriodStart(e.target.value)}
             />
             <DatePicker
-              label="Data Final"
-              value={filters.endDate || defaultEndDate}
-              onChange={e => handleFilterChange('endDate', e.target.value)}
+              label="Data final"
+              value={periodEnd}
+              onChange={e => setPeriodEnd(e.target.value)}
             />
             <Select
               label="Categoria"
-              options={[{ value: '', label: 'Todas' }, ...allCategories.map(c => ({ value: c.id, label: `${c.type === 'INCOME' ? '🟢' : '🔴'} ${c.name}` }))]}
+              options={[{ value: '', label: 'Todas as categorias' }, ...allCategories.map(c => ({ value: c.id, label: `${c.type === 'INCOME' ? 'Entrada' : 'Despesa'} · ${c.name}` }))]}
               value={filters.categoryId}
               onChange={e => handleFilterChange('categoryId', e.target.value)}
             />
             <Select
               label="Conta"
-              options={[{ value: '', label: 'Todas' }, ...activeAccounts.map(a => ({ value: a.id, label: a.name }))]}
+              options={[{ value: '', label: 'Todas as contas' }, ...activeAccounts.map(a => ({ value: a.id, label: a.name }))]}
               value={filters.accountId}
               onChange={e => handleFilterChange('accountId', e.target.value)}
             />
             <Select
-              label="Tipo"
+              label="Tipo de movimentação"
               options={[
                 { value: 'all', label: 'Todos' },
                 { value: 'entry', label: 'Entradas' },
@@ -254,55 +303,81 @@ export function Reports() {
                 { value: 'transfer', label: 'Transferências' },
               ]}
               value={filters.type}
-              onChange={e => handleFilterChange('type', e.target.value as any)}
+              onChange={e => handleFilterChange('type', e.target.value)}
             />
-            <div className="flex items-end gap-2">
-              <Button type="button" variant="primary" onClick={handleGenerateReport} className="w-full">
-                Gerar Relatório
-              </Button>
-            </div>
-          </form>
+          </div>
+          <p className="mt-3 text-xs text-text-muted" role="status" aria-live="polite">
+            Exibindo o período de <strong className="text-text-secondary">{periodLabel(activeStart, activeEnd)}</strong>
+            {applied ? ' (aplicado)' : ' (pré-visualização do mês atual)'}.
+            {!applied && ' Clique em “Gerar relatório” para fixar este período no relatório geral.'}
+          </p>
         </CardContent>
       </Card>
 
-      {/* Report Type Tabs */}
-      <Tabs value={reportType} onValueChange={(v) => setReportType(v as any)} className="w-full">
+      {/* Tipos de relatório */}
+      <Tabs value={reportType} onValueChange={v => setReportType(v as ReportType)} className="w-full">
         <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
-          <TabsTrigger value="general">Relatório Geral</TabsTrigger>
-          <TabsTrigger value="accountability">Prestação de Contas</TabsTrigger>
+          <TabsTrigger value="general">Relatório geral</TabsTrigger>
+          <TabsTrigger value="accountability">Prestação de contas</TabsTrigger>
           <TabsTrigger value="members">Contribuições</TabsTrigger>
           <TabsTrigger value="history">Histórico mensal</TabsTrigger>
         </TabsList>
 
         <TabsContent value="general">
-          {generatedReport ? (
-            <GeneralReportView report={generatedReport} onExportCsv={() => handleExportCsv('general')} onPrint={handlePrint} />
-          ) : (
-            <div className="text-center py-12 text-text-muted">
-              <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
-              <p className="text-lg font-medium">Nenhum relatório gerado</p>
-              <p className="text-sm mt-1">Configure os filtros e clique em "Gerar Relatório"</p>
-            </div>
-          )}
+          <GeneralReportView
+            report={generatedReport}
+            onExportCsv={() => handleExportCsv('general')}
+            onPrint={handlePrint}
+          />
+
+          <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-5" data-no-print>
+            <Card className="lg:col-span-3">
+              <CardHeader className="pb-2">
+                <CardTitle>Evolução do ano</CardTitle>
+                <CardDescription>Entradas e despesas por mês, até o mês atual.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {chartMonths.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-text-muted">Sem movimentações no ano para exibir.</p>
+                ) : (
+                  <BarChart data={chartMonths} height={260} />
+                )}
+              </CardContent>
+            </Card>
+            <Card className="lg:col-span-2">
+              <CardHeader className="pb-2">
+                <CardTitle>Despesas por categoria</CardTitle>
+                <CardDescription>Mês atual ({formatMonthYear(currentMonth)}).</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {donutData.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-text-muted">Nenhuma despesa neste mês.</p>
+                ) : (
+                  <DonutChart data={donutData} height={260} />
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
 
         <TabsContent value="accountability">
-          <AccountabilityReportView 
-            entries={entries || []} 
-            expenses={expenses || []} 
-            transfers={transfers || []} 
+          <AccountabilityReportView
+            movements={movements}
             accounts={accounts || []}
-            members={members || []}
+            entries={filteredEntries}
+            expenses={filteredExpenses}
             paymentStatus={paymentStatus || []}
+            periodStart={activeStart}
+            periodEnd={activeEnd}
             onExportCsv={() => handleExportCsv('accountability')}
             onPrint={handlePrint}
           />
         </TabsContent>
 
         <TabsContent value="members">
-          <MembersReportView 
+          <MembersReportView
             paymentStatus={paymentStatus || []}
-            members={members || []}
+            currentMonth={currentMonth}
             onExportCsv={() => handleExportCsv('members')}
             onPrint={handlePrint}
           />
@@ -311,7 +386,7 @@ export function Reports() {
         <TabsContent value="history">
           <PaymentHistoryView
             payments={allPayments || []}
-            members={allMembers || members || []}
+            members={allMembers || activeMembers || []}
             onExportCsv={() => handleExportCsv('history')}
             onPrint={handlePrint}
           />
@@ -321,237 +396,391 @@ export function Reports() {
   );
 }
 
-function GeneralReportView({ report, onExportCsv, onPrint }: any) {
+interface GeneratedReport {
+  period: { start: string; end: string };
+  initialBalance: number;
+  totalIncome: number;
+  totalExpense: number;
+  totalTransfers: number;
+  finalBalance: number;
+  movements: ReportMovement[];
+}
+
+function SummaryStrip({ report }: { report: GeneratedReport }) {
+  const items = [
+    { label: 'Saldo inicial', value: formatBRL(report.initialBalance), className: 'text-text-primary' },
+    { label: 'Entradas', value: `+${formatBRL(report.totalIncome)}`, className: 'text-success' },
+    { label: 'Despesas', value: `-${formatBRL(report.totalExpense)}`, className: 'text-danger' },
+    { label: 'Transferências (líquido)', value: formatBRL(report.totalTransfers), className: report.totalTransfers >= 0 ? 'text-text-primary' : 'text-danger' },
+    { label: 'Saldo final', value: formatBRL(report.finalBalance), className: 'text-text-primary' },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" role="status" aria-label="Resumo do período">
+      {items.map(item => (
+        <Card key={item.label}>
+          <CardContent className="pt-5 text-center">
+            <p className="text-xs font-medium text-text-muted">{item.label}</p>
+            <p className={cn('mt-1 truncate font-display text-xl font-bold', item.className)} title={item.value}>{item.value}</p>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function ReportActions({ onExportCsv, onPrint }: { onExportCsv: () => void; onPrint: () => void }) {
+  return (
+    <div className="flex flex-wrap gap-2" data-no-print>
+      <Button variant="outline" size="sm" onClick={onExportCsv}>
+        <Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onPrint}>
+        <Printer className="h-4 w-4" aria-hidden="true" /> Imprimir
+      </Button>
+    </div>
+  );
+}
+
+function GeneralReportView({ report, onExportCsv, onPrint }: {
+  report: GeneratedReport;
+  onExportCsv: () => void;
+  onPrint: () => void;
+}) {
   return (
     <div className="space-y-6">
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <Card><CardContent className="pt-6 text-center"><p className="text-sm text-text-muted">Saldo Inicial</p><p className="text-2xl font-bold text-text-primary mt-1">{formatBRL(report.initialBalance)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6 text-center"><p className="text-sm text-text-muted">Total Entradas</p><p className="text-2xl font-bold text-success mt-1">+{formatBRL(report.totalIncome)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6 text-center"><p className="text-sm text-text-muted">Total Despesas</p><p className="text-2xl font-bold text-danger mt-1">-{formatBRL(report.totalExpense)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6 text-center"><p className="text-sm text-text-muted">Transferências</p><p className="text-2xl font-bold text-warning mt-1">{formatBRL(report.totalTransfers)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6 text-center"><p className="text-sm text-text-muted">Saldo Final</p><p className="text-2xl font-bold text-text-primary mt-1">{formatBRL(report.finalBalance)}</p></CardContent></Card>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold text-text-primary">Relatório geral</h2>
+          <p className="mt-0.5 text-sm text-text-secondary">
+            Período: {periodLabel(report.period.start, report.period.end)} · gerado em {new Date().toLocaleDateString('pt-BR')} por {CURRENT_USER.name}
+          </p>
+        </div>
+        <ReportActions onExportCsv={onExportCsv} onPrint={onPrint} />
       </div>
 
-      {/* Actions */}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
-        <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
-      </div>
+      <SummaryStrip report={report} />
 
-      {/* Details Table */}
       <Card>
-        <CardHeader>
-          <CardTitle>Detalhamento das Movimentações</CardTitle>
+        <CardHeader className="pb-3">
+          <CardTitle>Detalhamento das movimentações ({report.movements.length})</CardTitle>
+          <CardDescription>Ordem cronológica. Transferências entre contas do grêmio não alteram o saldo consolidado.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ScrollArea className="h-[400px]">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Data</TableHead>
-                  <TableHead>Descrição</TableHead>
-                  <TableHead>Categoria</TableHead>
-                  <TableHead>Tipo</TableHead>
-                  <TableHead className="text-right">Valor</TableHead>
-                  <TableHead>Conta</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {report.movements.map((m: any, i: number) => (
-                  <TableRow key={i}>
-                    <TableCell className="text-text-secondary">{formatDateBR(m.date)}</TableCell>
-                    <TableCell className="font-medium">{m.description}</TableCell>
-                    <TableCell>
-                      {m.type === 'entry' && <Badge variant="success">{m.category?.name || '-'}</Badge>}
-                      {m.type === 'expense' && <Badge variant="danger">{m.category?.name || '-'}</Badge>}
-                      {m.type === 'transfer' && <Badge variant="warning">Transferência</Badge>}
-                    </TableCell>
-                    <TableCell>
-                      {m.type === 'entry' && <Badge variant="success">Entrada</Badge>}
-                      {m.type === 'expense' && <Badge variant="danger">Despesa</Badge>}
-                      {m.type === 'transfer' && <Badge variant="warning">Transferência</Badge>}
-                    </TableCell>
-                    <TableCell className="text-right font-mono font-medium">
-                      {m.type === 'entry' && <span className="text-success">+{formatBRL(m.amount)}</span>}
-                      {m.type === 'expense' && <span className="text-danger">-{formatBRL(m.amount)}</span>}
-                      {m.type === 'transfer' && <span className="text-warning">{formatBRL(m.amount)}</span>}
-                    </TableCell>
-                    <TableCell className="text-text-secondary">{m.account?.name || (m.fromAccount ? `${m.fromAccount?.name} → ${m.toAccount?.name}` : '-')}</TableCell>
+          {report.movements.length === 0 ? (
+            <p className="py-10 text-center text-sm text-text-muted">
+              Nenhuma movimentação neste período com os filtros escolhidos.
+            </p>
+          ) : (
+            <ScrollArea className="h-[420px]">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Data</TableHead>
+                    <TableHead>Descrição</TableHead>
+                    <TableHead>Categoria</TableHead>
+                    <TableHead>Tipo</TableHead>
+                    <TableHead className="text-right">Valor</TableHead>
+                    <TableHead>Conta</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </ScrollArea>
+                </TableHeader>
+                <TableBody>
+                  {report.movements.map(m => (
+                    <TableRow key={`${m.type}-${m.id}`}>
+                      <TableCell className="whitespace-nowrap text-text-secondary">{formatDateBR(m.date)}</TableCell>
+                      <TableCell className="font-medium text-text-primary">{movementDescription(m)}</TableCell>
+                      <TableCell>
+                        <Badge variant={m.type === 'entry' ? 'success' : m.type === 'expense' ? 'danger' : 'warning'}>
+                          {m.type === 'transfer' ? 'Transferência' : m.category?.name || '—'}
+                        </Badge>
+                      </TableCell>
+                      <TableCell><TypeBadge type={m.type} /></TableCell>
+                      <TableCell className={cn(
+                        'text-right font-mono font-semibold',
+                        m.type === 'entry' ? 'text-success' : m.type === 'expense' ? 'text-danger' : 'text-warning'
+                      )}>
+                        {m.type === 'entry' ? '+' : m.type === 'expense' ? '-' : ''}{formatBRL(m.amount)}
+                      </TableCell>
+                      <TableCell className="text-text-secondary">{movementAccount(m)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+          )}
         </CardContent>
       </Card>
     </div>
   );
 }
 
-function AccountabilityReportView({ entries, expenses, transfers, accounts, members, paymentStatus, onExportCsv, onPrint }: any) {
+function AccountabilityReportView({
+  movements,
+  accounts,
+  entries,
+  expenses,
+  paymentStatus,
+  periodStart,
+  periodEnd,
+  onExportCsv,
+  onPrint,
+}: {
+  movements: ReportMovement[];
+  accounts: Account[];
+  entries: Entry[];
+  expenses: Expense[];
+  paymentStatus: ReturnType<typeof useMemberPaymentStatus>['data'] extends infer T ? NonNullable<T> : never;
+  periodStart: string;
+  periodEnd: string;
+  onExportCsv: () => void;
+  onPrint: () => void;
+}) {
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
-  
   const totalIncome = entries.reduce((s, e) => s + e.amount, 0);
   const totalExpense = expenses.reduce((s, e) => s + e.amount, 0);
   const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
+  const initialBalance = totalBalance - totalIncome + totalExpense;
   const paidMembers = paymentStatus.filter(p => p.paid).length;
   const totalMembers = paymentStatus.length;
+  const adherence = totalMembers > 0 ? Math.round((paidMembers / totalMembers) * 100) : 0;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 bg-white p-4 text-black sm:p-8" style={{ fontFamily: 'Times New Roman, serif' }}>
-      {/* Header */}
-      <div className="text-center border-b-2 border-black pb-6">
-        <h1 className="text-3xl font-bold uppercase">1ª Companhia de Fuzileiros - Treme Terra</h1>
-        <h2 className="text-xl font-bold mt-2">PRESTAÇÃO DE CONTAS MENSAL</h2>
-        <p className="text-lg mt-1">Período: {month}/{year}</p>
-        <p className="text-sm text-gray-600 mt-2">Gerado em: {now.toLocaleDateString('pt-BR')} às {now.toLocaleTimeString('pt-BR')}</p>
-      </div>
+    <div className="space-y-6">
+      <ReportActions onExportCsv={onExportCsv} onPrint={onPrint} />
 
-      {/* Summary */}
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="border border-gray-300 p-4">
-          <h3 className="font-bold text-lg mb-2 border-b border-gray-300 pb-2">RESUMO FINANCEIRO</h3>
-          <div className="space-y-1 text-sm">
-            <div className="flex justify-between"><span>Saldo Inicial</span><span className="font-bold">{formatBRL(totalBalance - totalIncome + totalExpense)}</span></div>
-            <div className="flex justify-between text-green-700"><span>Total Entradas</span><span className="font-bold">+{formatBRL(totalIncome)}</span></div>
-            <div className="flex justify-between text-red-700"><span>Total Despesas</span><span className="font-bold">-{formatBRL(totalExpense)}</span></div>
-            <div className="flex justify-between border-t border-gray-300 pt-2"><span className="font-bold">Saldo Final</span><span className="font-bold text-lg">{formatBRL(totalBalance)}</span></div>
+      {/* Documento formal — cores fixas para o papel, independente do tema escuro */}
+      <div
+        className="print-doc mx-auto max-w-3xl space-y-6 rounded-xl border border-black/10 bg-white p-5 text-black shadow-soft-lg sm:p-8"
+        style={{ fontFamily: "'Times New Roman', Times, serif" }}
+      >
+        <div className="border-b-2 border-black pb-5 text-center">
+          <h1 className="text-2xl font-bold uppercase leading-tight sm:text-[28px]">
+            1ª Companhia de Fuzileiros — Treme Terra
+          </h1>
+          <h2 className="mt-1 text-lg font-bold uppercase">Prestação de contas</h2>
+          <p className="mt-1 text-base">
+            Período: {periodLabel(periodStart, periodEnd)}
+          </p>
+          <p className="mt-1 text-sm text-neutral-600">
+            Gerado em {now.toLocaleDateString('pt-BR')} às {now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} por {CURRENT_USER.name}
+          </p>
+        </div>
+
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="border border-neutral-300 p-4">
+            <h3 className="mb-3 border-b border-neutral-300 pb-2 text-base font-bold uppercase">Resumo financeiro</h3>
+            <dl className="space-y-1.5 text-sm">
+              <div className="flex justify-between gap-3"><dt>Saldo inicial</dt><dd className="font-bold">{formatBRL(initialBalance)}</dd></div>
+              <div className="flex justify-between gap-3 text-green-800"><dt>Total de entradas</dt><dd className="font-bold">+{formatBRL(totalIncome)}</dd></div>
+              <div className="flex justify-between gap-3 text-red-700"><dt>Total de despesas</dt><dd className="font-bold">-{formatBRL(totalExpense)}</dd></div>
+              <div className="flex justify-between gap-3 border-t border-neutral-300 pt-2"><dt className="font-bold">Saldo final</dt><dd className="text-base font-bold">{formatBRL(totalBalance)}</dd></div>
+            </dl>
+          </div>
+          <div className="border border-neutral-300 p-4">
+            <h3 className="mb-3 border-b border-neutral-300 pb-2 text-base font-bold uppercase">Situação do efetivo</h3>
+            <dl className="space-y-1.5 text-sm">
+              <div className="flex justify-between gap-3"><dt>Total de integrantes</dt><dd className="font-bold">{totalMembers}</dd></div>
+              <div className="flex justify-between gap-3 text-green-800"><dt>Contribuições pagas</dt><dd className="font-bold">{paidMembers}</dd></div>
+              <div className="flex justify-between gap-3 text-red-700"><dt>Contribuições pendentes</dt><dd className="font-bold">{totalMembers - paidMembers}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Taxa de adimplência</dt><dd className="font-bold">{adherence}%</dd></div>
+            </dl>
           </div>
         </div>
-        <div className="border border-gray-300 p-4">
-          <h3 className="font-bold text-lg mb-2 border-b border-gray-300 pb-2">SITUAÇÃO DO EFETIVO</h3>
-          <div className="space-y-1 text-sm">
-            <div className="flex justify-between"><span>Total de Integrantes</span><span className="font-bold">{totalMembers}</span></div>
-            <div className="flex justify-between text-green-700"><span>Contribuições Pagas</span><span className="font-bold">{paidMembers}</span></div>
-            <div className="flex justify-between text-red-700"><span>Contribuições Pendentes</span><span className="font-bold">{totalMembers - paidMembers}</span></div>
-            <div className="flex justify-between"><span>Taxa de Adimplência</span><span className="font-bold">{totalMembers > 0 ? ((paidMembers / totalMembers) * 100).toFixed(1) : 0}%</span></div>
+
+        <div className="border border-neutral-300 p-4">
+          <h3 className="mb-3 border-b border-neutral-300 pb-2 text-base font-bold uppercase">Detalhamento das movimentações</h3>
+          {movements.length === 0 ? (
+            <p className="py-6 text-center text-sm text-neutral-600">Nenhuma movimentação no período.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-neutral-400">
+                    <th className="p-2 text-left font-bold">Data</th>
+                    <th className="p-2 text-left font-bold">Descrição</th>
+                    <th className="p-2 text-left font-bold">Categoria</th>
+                    <th className="p-2 text-left font-bold">Tipo</th>
+                    <th className="p-2 text-right font-bold">Valor</th>
+                    <th className="p-2 text-left font-bold">Conta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {movements.map(m => (
+                    <tr key={`${m.type}-${m.id}`} className="border-b border-neutral-200">
+                      <td className="whitespace-nowrap p-2">{formatDateBR(m.date)}</td>
+                      <td className="p-2 font-medium">{movementDescription(m)}</td>
+                      <td className="p-2">{m.type === 'transfer' ? 'Transferência' : m.category?.name || '—'}</td>
+                      <td className="p-2">{m.type === 'entry' ? 'Entrada' : m.type === 'expense' ? 'Despesa' : 'Transferência'}</td>
+                      <td className="whitespace-nowrap p-2 text-right font-mono">
+                        {m.type === 'entry' ? '+' : m.type === 'expense' ? '-' : ''}{formatBRL(m.amount)}
+                      </td>
+                      <td className="p-2">{movementAccount(m)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-8 grid grid-cols-1 gap-8 sm:grid-cols-2">
+          <div className="border-t border-black pt-3 text-center">
+            <p className="font-bold">Tesoureiro</p>
+            <p className="mt-6 text-neutral-600">________________________</p>
+            <p className="text-sm text-neutral-600">Nome e assinatura</p>
           </div>
-        </div>
-      </div>
-
-      {/* Actions */}
-      <div className="mb-6 flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
-        <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
-      </div>
-
-      {/* Details */}
-      <div className="border border-gray-300 p-4">
-        <h3 className="font-bold text-lg mb-4 border-b border-gray-300 pb-2">DETALHAMENTO DAS MOVIMENTAÇÕES</h3>
-        <ScrollArea className="h-[400px]">
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="border-b border-gray-300">
-                <th className="text-left p-2">Data</th>
-                <th className="text-left p-2">Descrição</th>
-                <th className="text-left p-2">Categoria</th>
-                <th className="text-left p-2">Tipo</th>
-                <th className="text-right p-2">Valor</th>
-                <th className="text-left p-2">Conta</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                ...entries.map(e => ({ ...e, type: 'entry' as const })),
-                ...expenses.map(e => ({ ...e, type: 'expense' as const })),
-                ...transfers.map(t => ({ ...t, type: 'transfer' as const }))
-              ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()).map((m, i) => (
-                <tr key={i} className="border-b border-gray-200">
-                  <td className="p-2">{formatDateBR(m.date)}</td>
-                  <td className="p-2">{m.description}</td>
-                  <td className="p-2">{m.type === 'transfer' ? 'Transferência' : m.category?.name || '-'}</td>
-                  <td className="p-2">{m.type === 'entry' ? 'Entrada' : m.type === 'expense' ? 'Despesa' : 'Transferência'}</td>
-                  <td className="p-2 text-right font-mono">
-                    {m.type === 'entry' ? '+' : m.type === 'expense' ? '-' : ''}{formatBRL(m.amount)}
-                  </td>
-                  <td className="p-2">{m.account?.name || (m.fromAccount ? `${m.fromAccount?.name} → ${m.toAccount?.name}` : '-')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollArea>
-      </div>
-
-      {/* Signature */}
-      <div className="mt-8 grid grid-cols-2 gap-8">
-        <div className="border-t border-black pt-4 text-center">
-          <p className="font-bold">Tesoureiro</p>
-          <p className="text-sm text-gray-600">________________________________</p>
-          <p className="text-sm text-gray-600">Nome: __________________________</p>
-          <p className="text-sm text-gray-600">Data: ___/___/_____</p>
-        </div>
-        <div className="border-t border-black pt-4 text-center">
-          <p className="font-bold">Comandante da Unidade</p>
-          <p className="text-sm text-gray-600">________________________________</p>
-          <p className="text-sm text-gray-600">Nome: __________________________</p>
-          <p className="text-sm text-gray-600">Data: ___/___/_____</p>
+          <div className="border-t border-black pt-3 text-center">
+            <p className="font-bold">Comandante da unidade</p>
+            <p className="mt-6 text-neutral-600">________________________</p>
+            <p className="text-sm text-neutral-600">Nome e assinatura</p>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function PaymentHistoryView({ payments, members, onExportCsv, onPrint }: any) {
+function MembersReportView({
+  paymentStatus,
+  currentMonth,
+  onExportCsv,
+  onPrint,
+}: {
+  paymentStatus: ReturnType<typeof useMemberPaymentStatus>['data'] extends infer T ? NonNullable<T> : never;
+  currentMonth: string;
+  onExportCsv: () => void;
+  onPrint: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
+
+  const visible = paymentStatus.filter(status => {
+    if (filter === 'PAID' && !status.paid) return false;
+    if (filter === 'PENDING' && status.paid) return false;
+    if (search.trim()) {
+      const term = search.trim().toLowerCase();
+      if (!`${militaryRankLabel(status.member.rank)} ${status.member.name}`.toLowerCase().includes(term)) return false;
+    }
+    return true;
+  });
+
+  const paidCount = paymentStatus.filter(s => s.paid).length;
+  const collected = paymentStatus.reduce((sum, s) => sum + (s.paid ? s.amount : 0), 0);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
-        <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold text-text-primary">
+            Contribuições — {formatMonthYear(currentMonth)}
+          </h2>
+          <p className="mt-0.5 text-sm text-text-secondary">
+            {paidCount} de {paymentStatus.length} pagaram · {formatBRL(collected)} arrecadados
+          </p>
+        </div>
+        <ReportActions onExportCsv={onExportCsv} onPrint={onPrint} />
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>Pagamentos por mês e integrante</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <PaymentHistoryPanel payments={payments || []} members={members || []} />
+
+      <Card data-no-print>
+        <CardContent className="pt-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="relatorio-busca" className="mb-1.5 block text-sm font-medium text-text-secondary">
+                Buscar integrante
+              </label>
+              <input
+                id="relatorio-busca"
+                type="search"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Nome ou posto…"
+                className="w-full rounded-lg border border-border bg-primary px-3.5 py-2.5 text-base text-text-primary shadow-sm placeholder:text-text-muted focus:border-transparent focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+              />
+            </div>
+            <Select
+              label="Situação"
+              options={[
+                { value: 'ALL', label: 'Todos' },
+                { value: 'PAID', label: 'Já pagaram' },
+                { value: 'PENDING', label: 'Faltam pagar' },
+              ]}
+              value={filter}
+              onChange={e => setFilter(e.target.value as 'ALL' | 'PAID' | 'PENDING')}
+            />
+          </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-function MembersReportView({ paymentStatus, members, onExportCsv, onPrint }: any) {
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onExportCsv}><Download className="w-4 h-4 mr-2" /> Exportar CSV</Button>
-        <Button variant="ghost" onClick={onPrint}><Printer className="w-4 h-4 mr-2" /> Imprimir</Button>
-      </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Relatório de Contribuições - {new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</CardTitle>
-        </CardHeader>
-        <CardContent>
+        <CardContent className="p-0 sm:p-0">
           <ScrollArea className="h-[500px]">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Post/Grad</TableHead>
+                  <TableHead>Posto/Grad</TableHead>
                   <TableHead>Nome</TableHead>
-                  <TableHead>Ordem</TableHead>
+                  <TableHead>Antiguidade</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Valor</TableHead>
-                  <TableHead>Data Pagamento</TableHead>
+                  <TableHead>Data do pagamento</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {paymentStatus?.map((status: any) => (
-                  <TableRow key={status.member.id}>
-                    <TableCell><Badge variant="info">{militaryRankLabel(status.member.rank)}</Badge></TableCell>
-                    <TableCell className="font-medium">{status.member.name}</TableCell>
-                    <TableCell className="text-text-secondary font-mono">#{status.member.ordem}</TableCell>
-                    <TableCell>{status.paid ? <Badge variant="success">Pago</Badge> : <Badge variant="danger">Pendente</Badge>}</TableCell>
-                    <TableCell className="font-mono font-medium text-text-primary">{formatBRL(status.amount)}</TableCell>
-                    <TableCell className="text-text-secondary">{status.date ? formatDateBR(status.date) : '-'}</TableCell>
+                {visible.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-text-muted">
+                      Nenhum integrante com esses critérios.
+                    </TableCell>
                   </TableRow>
-                ))}
+                ) : (
+                  visible.map(status => (
+                    <TableRow key={status.member.id}>
+                      <TableCell><Badge variant="info">{militaryRankLabel(status.member.rank)}</Badge></TableCell>
+                      <TableCell className="font-medium text-text-primary">{status.member.name}</TableCell>
+                      <TableCell className="font-mono text-text-secondary">#{status.member.ordem}</TableCell>
+                      <TableCell>{status.paid ? <Badge variant="success">Pago</Badge> : <Badge variant="danger">Pendente</Badge>}</TableCell>
+                      <TableCell className="font-mono font-medium text-text-primary">{status.paid ? formatBRL(status.amount) : '—'}</TableCell>
+                      <TableCell className="whitespace-nowrap text-text-secondary">{status.date ? formatDateBR(status.date) : '—'}</TableCell>
+                    </TableRow>
+                  ))
+                )}
               </TableBody>
             </Table>
           </ScrollArea>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function PaymentHistoryView({
+  payments,
+  members,
+  onExportCsv,
+  onPrint,
+}: {
+  payments: ReturnType<typeof useMemberPayments>['data'] extends infer T ? NonNullable<T> : never;
+  members: Member[];
+  onExportCsv: () => void;
+  onPrint: () => void;
+}) {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold text-text-primary">
+            <PenLine className="h-5 w-5 text-info" aria-hidden="true" />
+            Pagamentos por mês e integrante
+          </h2>
+          <p className="mt-0.5 text-sm text-text-secondary">
+            {'—'} indica mês sem pagamento registrado para aquele integrante.
+          </p>
+        </div>
+        <ReportActions onExportCsv={onExportCsv} onPrint={onPrint} />
+      </div>
+      <Card>
+        <CardContent className="pt-5">
+          <PaymentHistoryPanel payments={payments} members={members} />
         </CardContent>
       </Card>
     </div>
