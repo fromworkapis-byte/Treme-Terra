@@ -2,7 +2,6 @@
 // Mostra apenas o que foi efetivamente pago em cada mês
 // Sem lógica de cobertura/distribuição de pagamentos múltiplos
 import * as React from 'react';
-import { Table, TableHeader, TableBody, TableRow, TableCell, TableHead } from './ui';
 import { formatBRL } from '../db';
 import { militaryRankLabel, type Member, type MemberPayment } from '../types';
 
@@ -61,91 +60,44 @@ export function PaymentHistoryPanel({ payments, members }: PaymentHistoryPanelPr
   }
 
   return (
-    <>
-      {/* Tabela completa - sem limite de altura, todos os integrantes visíveis */}
-      <div className="rounded-lg border border-border overflow-x-auto">
-        <Table className="w-full text-sm">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="sticky left-0 z-20 min-w-[180px] max-w-[250px] bg-surface-1 px-2 py-2 text-left whitespace-nowrap">
-                Integrante
-              </TableHead>
-              {months.map(month => (
-                <TableHead key={month} className="min-w-[64px] px-1.5 py-2 text-center whitespace-nowrap">
-                  {monthLabel(month)}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {sortedMembers.map(member => (
-              <TableRow key={member.id}>
-                <TableCell className="sticky left-0 z-10 min-w-[180px] max-w-[250px] bg-surface-1 px-2 py-2 text-left whitespace-nowrap">
-                  <div className="flex min-w-0 flex-col leading-tight">
-                    <span className="font-medium" title={member.name}>{member.name}</span>
-                    <span className="text-xs text-text-muted">{militaryRankLabel(member.rank)}</span>
-                  </div>
-                </TableCell>
-                {months.map(month => {
-                  const amount = paymentMap.get(`${month}::${member.id}`);
-                  const hasPayment = amount && amount > 0;
-
-                  return (
-                    <TableCell key={`${member.id}-${month}`} className="px-1.5 py-2 text-center font-mono whitespace-nowrap">
-                      {hasPayment ? (
-                        <span className="font-medium text-success">{formatBRL(amount)}</span>
-                      ) : (
-                        <span className="text-text-muted">—</span>
-                      )}
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      {/* Cartões por integrante no celular, sem arrastar para o lado */}
-      <div className="space-y-3 md:hidden">
-        {sortedMembers.map(member => {
-          const total = months.reduce((sum, month) => sum + (paymentMap.get(`${month}::${member.id}`) || 0), 0);
-          return (
-            <div key={member.id} className="rounded-lg border border-border/70 bg-surface-2/40 p-3">
-              <div className="mb-2 flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-text-primary" title={member.name}>{member.name}</p>
-                  <p className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</p>
-                </div>
-                <span className="shrink-0 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-                  {formatBRL(total)}
-                </span>
+    <div className="space-y-3">
+      {sortedMembers.map(member => {
+        const total = months.reduce((sum, month) => sum + (paymentMap.get(`${month}::${member.id}`) || 0), 0);
+        return (
+          <div key={member.id} className="rounded-lg border border-border/70 bg-surface-2/40 p-3">
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-text-primary" title={member.name}>{member.name}</p>
+                <p className="text-[11px] text-text-muted">{militaryRankLabel(member.rank)}</p>
               </div>
-              <div className="grid grid-cols-4 gap-1">
-                {months.map(month => {
-                  const amount = paymentMap.get(`${month}::${member.id}`);
-                  const hasPayment = amount && amount > 0;
-
-                  return (
-                    <div
-                      key={`${member.id}-mobile-${month}`}
-                      className={`rounded border px-1 py-1 text-center ${
-                        hasPayment ? 'border-success/30 bg-success/10' : 'border-border/60 bg-primary/40'
-                      }`}
-                      title={`${formatMonthHeading(month)}: ${hasPayment ? formatBRL(amount) : 'sem pagamento'}`}
-                    >
-                      <p className="text-[9px] font-semibold uppercase tracking-wide text-text-muted">{monthLabel(month)}</p>
-                      <p className={`mt-0.5 font-mono text-[10px] ${hasPayment ? 'text-success' : 'text-text-muted'}`}>
-                        {hasPayment ? formatBRL(amount) : '-'}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+              <span className="shrink-0 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                {formatBRL(total)}
+              </span>
             </div>
-          );
-        })}
-      </div>
-    </>
+            <div className="grid grid-cols-4 gap-1">
+              {months.map(month => {
+                const amount = paymentMap.get(`${month}::${member.id}`);
+                const hasPayment = amount && amount > 0;
+
+                return (
+                  <div
+                    key={`${member.id}-mobile-${month}`}
+                    className={`rounded border px-1 py-1 text-center ${
+                      hasPayment ? 'border-success/30 bg-success/10' : 'border-border/60 bg-primary/40'
+                    }`}
+                    title={`${formatMonthHeading(month)}: ${hasPayment ? formatBRL(amount) : 'sem pagamento'}`}
+                  >
+                    <p className="text-[9px] font-semibold uppercase tracking-wide text-text-muted">{monthLabel(month)}</p>
+                    <p className={`mt-0.5 font-mono text-[10px] ${hasPayment ? 'text-success' : 'text-text-muted'}`}>
+                      {hasPayment ? formatBRL(amount) : '-'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
