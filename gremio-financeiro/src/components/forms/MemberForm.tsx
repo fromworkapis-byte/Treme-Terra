@@ -5,10 +5,12 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button, Input, Select, DatePicker, Card, CardContent, CardHeader, CardTitle, Checkbox, Label } from '../ui';
+import { useParams } from 'react-router-dom';
 import { useCreateMember, useUpdateMember } from '../../hooks/useFinancialData';
 import { formatDateBR } from '../../db';
+import { getAllowedRanks, getRankOptions, resolveGroupId } from '../../lib/groups';
 import type { Member, MilitaryRank } from '../../types';
-import { ALLOWED_MILITARY_RANKS, isAllowedMilitaryRank, militaryRankLabel } from '../../types';
+import { isAllowedMilitaryRank, militaryRankLabel } from '../../types';
 
 const memberSchema = z.object({
   rank: z.string().min(1, 'Post/Grad é obrigatório'),
@@ -38,13 +40,17 @@ function maskPhone(value: string): string {
 }
 
 export function MemberForm({ initialData, onSuccess, onCancel }: MemberFormProps) {
+  const params = useParams();
+  const groupId = resolveGroupId(params.groupId);
+  const allowedRanks = getAllowedRanks(groupId);
+  const rankLabels = allowedRanks.map(rank => militaryRankLabel(rank)).join(', ');
   const isEditing = !!initialData;
   const createMember = useCreateMember();
   const updateMember = useUpdateMember();
   const [saveError, setSaveError] = useState('');
 
   const defaultValues: MemberFormData = {
-    rank: initialData?.rank || 'SD_RC',
+    rank: initialData?.rank || allowedRanks[0],
     name: initialData?.name || '',
     phone: initialData?.phone || '',
     status: initialData?.status || 'ACTIVE',
@@ -65,21 +71,18 @@ export function MemberForm({ initialData, onSuccess, onCancel }: MemberFormProps
   const watchedStatus = watch('status');
   const phoneField = register('phone');
 
-  const rankOptions = ALLOWED_MILITARY_RANKS.map(rank => ({
-    value: rank.value,
-    label: rank.label,
-  }));
-  if (initialData && !isAllowedMilitaryRank(initialData.rank)) {
+  const rankOptions: { value: string; label: string }[] = getRankOptions(groupId);
+  if (initialData && !isAllowedMilitaryRank(initialData.rank, allowedRanks)) {
     rankOptions.unshift({
       value: initialData.rank,
-      label: `Manter cadastro antigo: ${militaryRankLabel(initialData.rank)}`,
+      label: `Manter cadastro atual: ${militaryRankLabel(initialData.rank)}`,
     });
   }
 
   const handleSubmitForm = async (data: MemberFormData) => {
     setSaveError('');
-    if (!isAllowedMilitaryRank(data.rank) && data.rank !== initialData?.rank) {
-      setSaveError('Escolha um dos postos permitidos: Soldado Recruta, Soldado ou Cabo.');
+    if (!isAllowedMilitaryRank(data.rank, allowedRanks) && data.rank !== initialData?.rank) {
+      setSaveError(`Escolha um dos postos permitidos: ${rankLabels}.`);
       return;
     }
     const memberData = {
@@ -127,7 +130,7 @@ export function MemberForm({ initialData, onSuccess, onCancel }: MemberFormProps
             />
           </div>
           <p className="-mt-2 text-xs text-text-muted">
-            Postos permitidos: Soldado Recruta, Soldado e Cabo. Cadastros antigos com outro posto podem ser mantidos ou convertidos. A antiguidade é definida arrastando os integrantes na lista do efetivo.
+            Postos permitidos neste grêmio: {rankLabels}. Cadastros antigos com outro posto podem ser mantidos ou convertidos. A antiguidade é definida arrastando os integrantes na lista do efetivo.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -1,5 +1,6 @@
-// ===== REPORTS PAGE =====
+﻿// ===== REPORTS PAGE =====
 import * as React from 'react';
+import { useParams } from 'react-router-dom';
 import { useState } from 'react';
 import { Download, FileText, Printer, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, PenLine } from 'lucide-react';
 import { Button, Select, Card, CardContent, CardHeader, CardTitle, CardDescription, Table, TableHeader, TableBody, TableRow, TableCell, TableHead, ScrollArea, Tabs, TabsList, TabsTrigger, TabsContent, DatePicker, Badge } from '../components/ui';
@@ -14,6 +15,7 @@ import type { Entry, Expense, Transfer, Account, Member } from '../types';
 import { militaryRankLabel } from '../types';
 import { cn } from '../utils/cn';
 import { CURRENT_USER } from '../lib/currentUser';
+import { getGroup, isGroupId } from '../lib/groups';
 
 type ReportType = 'general' | 'accountability' | 'members' | 'history';
 type MovementFilter = 'all' | 'entry' | 'expense' | 'transfer';
@@ -76,6 +78,10 @@ function TypeBadge({ type }: { type: MovementFilter | 'entry' | 'expense' | 'tra
   );
 }
 
+function useReportGroup() {
+  const params = useParams();
+  return getGroup(isGroupId(params.groupId) ? params.groupId : 'cabos_soldados');
+}
 export function Reports() {
   const currentMonth = React.useMemo(() => getCurrentMonthYear(), []);
   const [filters, setFilters] = useState<ReportFilters>({ categoryId: '', accountId: '', type: 'all' });
@@ -544,6 +550,7 @@ function AccountabilityReportView({
   onExportCsv: () => void;
   onPrint: () => void;
 }) {
+  const group = useReportGroup();
   const now = new Date();
   const totalIncome = entries.reduce((s, e) => s + e.amount, 0);
   const totalExpense = expenses.reduce((s, e) => s + e.amount, 0);
@@ -564,7 +571,7 @@ function AccountabilityReportView({
       >
         <div className="border-b-2 border-black pb-5 text-center">
           <h1 className="text-2xl font-bold uppercase leading-tight sm:text-[28px]">
-            1ª Companhia de Fuzileiros — Treme Terra
+            {group.unitName}
           </h1>
           <h2 className="mt-1 text-lg font-bold uppercase">Prestação de contas</h2>
           <p className="mt-1 text-base">
@@ -797,3 +804,7 @@ function PaymentHistoryView({
     </div>
   );
 }
+
+
+
+

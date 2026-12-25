@@ -10,7 +10,7 @@ import { fileToDataUrl } from '../lib/attachment';
 import {
   createFixedExpense, deleteFixedExpense, getFixedExpenses, runFixedExpenses, updateFixedExpense,
 } from '../lib/fixedExpenses';
-import type { ParsedMember } from '../lib/memberImport';
+import { memberIdentityKey, type ParsedMember } from '../lib/memberImport';
 import type {
   Entry, Expense, Transfer, Account, Category, Member, MemberPayment, FixedExpense, FinancialFilters,
   MemberFilters, User, UserRole, EntityType,
@@ -526,6 +526,9 @@ export function useCreateMember() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (member: Omit<Member, 'id' | 'createdAt' | 'updatedAt' | 'ordem'> & { ordem?: number }) => {
+      const key = memberIdentityKey(member.rank, member.name);
+      const existing = (await db.members.toArray()).some(item => memberIdentityKey(item.rank, item.name) === key);
+      if (existing) throw new Error(`Já existe um integrante cadastrado com este posto e nome: ${member.name}.`);
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       const lastOrder = (await db.members.orderBy('ordem').last())?.ordem || 0;
@@ -560,18 +563,25 @@ export function useCreateMembersBulk() {
       return db.transaction('rw', db.members, async () => {
         let ordem = ((await db.members.orderBy('ordem').last())?.ordem || 0) + 1;
         const now = new Date().toISOString();
-        const records: Member[] = parsed.map(member => ({
-          id: crypto.randomUUID(),
-          rank: member.rank,
-          name: member.name,
-          phone: member.phone,
-          ordem: ordem++,
-          status: 'ACTIVE',
-          joinedAt: now.slice(0, 10),
-          createdAt: now,
-          updatedAt: now,
-        }));
-        await db.members.bulkAdd(records);
+        const known = new Set((await db.members.toArray()).map(item => memberIdentityKey(item.rank, item.name)));
+        const records: Member[] = [];
+        for (const member of parsed) {
+          const key = memberIdentityKey(member.rank, member.name);
+          if (known.has(key)) continue;
+          known.add(key);
+          records.push({
+            id: crypto.randomUUID(),
+            rank: member.rank,
+            name: member.name,
+            phone: member.phone,
+            ordem: ordem++,
+            status: 'ACTIVE',
+            joinedAt: now.slice(0, 10),
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        if (records.length) await db.members.bulkAdd(records);
         return records.length;
       });
     },

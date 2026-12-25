@@ -1,4 +1,4 @@
-// ===== HEADER COMPONENT — busca global funcional + alertas reais =====
+﻿// ===== HEADER COMPONENT — busca global funcional + alertas reais =====
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Bell, AlertCircle, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Users, Loader2 } from 'lucide-react';
@@ -27,6 +27,10 @@ interface AlertItem {
   tone: 'danger' | 'warning' | 'info';
 }
 
+function currentBase(): string {
+  const match = window.location.pathname.match(/^\/g\/([^/]+)/);
+  return match ? `/g/${match[1]}` : '/g/cabos_soldados';
+}
 function kindIcon(kind: SearchResult['kind']) {
   switch (kind) {
     case 'entry': return ArrowDownLeft;
@@ -68,7 +72,7 @@ async function runSearch(term: string): Promise<SearchResult[]> {
       results.push({
         kind: 'entry', id: e.id, title: e.description,
         subtitle: `${categoryName(e.categoryId)} · ${accountName(e.accountId)}`,
-        href: '/entries', amountLabel: `+${formatBRL(e.amount)}`, tone: 'success',
+        href: `${currentBase()}/entries`, amountLabel: `+${formatBRL(e.amount)}`, tone: 'success',
       });
     }
   }
@@ -77,7 +81,7 @@ async function runSearch(term: string): Promise<SearchResult[]> {
       results.push({
         kind: 'expense', id: e.id, title: e.description,
         subtitle: `${categoryName(e.categoryId)} · ${accountName(e.accountId)}${e.beneficiary ? ` · ${e.beneficiary}` : ''}`,
-        href: '/expenses', amountLabel: `-${formatBRL(e.amount)}`, tone: 'danger',
+        href: `${currentBase()}/expenses`, amountLabel: `-${formatBRL(e.amount)}`, tone: 'danger',
       });
     }
   }
@@ -87,7 +91,7 @@ async function runSearch(term: string): Promise<SearchResult[]> {
       results.push({
         kind: 'transfer', id: t.id, title: `Transferência ${label}`,
         subtitle: t.notes || 'Entre contas',
-        href: '/movements', amountLabel: formatBRL(t.amount), tone: 'warning',
+        href: `${currentBase()}/movements`, amountLabel: formatBRL(t.amount), tone: 'warning',
       });
     }
   }
@@ -97,7 +101,7 @@ async function runSearch(term: string): Promise<SearchResult[]> {
       results.push({
         kind: 'member', id: m.id, title: label,
         subtitle: m.phone || (m.status === 'ACTIVE' ? 'Ativo' : 'Inativo'),
-        href: '/members', tone: 'info',
+        href: `${currentBase()}/members`, tone: 'info',
       });
     }
   }
@@ -125,7 +129,7 @@ async function buildAlerts(): Promise<AlertItem[]> {
       id: 'pending-members',
       title: `${pending.length} integrante(s) sem pagar`,
       description: `Mensalidade de ${monthYear.split('-').reverse().join('/')} ainda não registrada.`,
-      href: '/members',
+      href: `${currentBase()}/members`,
       tone: 'warning',
     });
   }
@@ -146,7 +150,7 @@ async function buildAlerts(): Promise<AlertItem[]> {
         id: `neg-${account.id}`,
         title: `Saldo negativo: ${account.name}`,
         description: `${formatBRL(balance)} em ${monthYear.split('-').reverse().join('/')}.`,
-        href: '/accounts',
+        href: `${currentBase()}/accounts`,
         tone: 'danger',
       });
     }
@@ -378,3 +382,8 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
     </header>
   );
 }
+
+
+
+
+

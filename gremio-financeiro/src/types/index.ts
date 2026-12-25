@@ -14,8 +14,8 @@ export interface User {
   updatedAt: string;
 }
 
-// Postos/graduações permitidos para novos cadastros.
-export type AllowedMilitaryRank = 'SD_RC' | 'SD_ENG' | 'CB';
+// Postos/graduações permitidos para novos cadastros (por grêmio).
+export type AllowedMilitaryRank = 'SD_RC' | 'SD_ENG' | 'CB' | 'SG' | 'ALUNO_CFST';
 
 // Valores antigos continuam legíveis para não apagar cadastros já existentes.
 export type LegacyMilitaryRank =
@@ -310,6 +310,8 @@ export const ALLOWED_MILITARY_RANKS: { value: AllowedMilitaryRank; label: string
   { value: 'SD_RC', label: 'Soldado Recruta', order: 1 },
   { value: 'SD_ENG', label: 'Soldado', order: 2 },
   { value: 'CB', label: 'Cabo', order: 3 },
+  { value: 'SG', label: 'Sargento', order: 4 },
+  { value: 'ALUNO_CFST', label: 'Aluno CFST', order: 5 },
 ];
 
 /** Mantido como alias para compatibilidade com código antigo. */
@@ -331,8 +333,11 @@ const LEGACY_RANK_LABELS: Record<LegacyMilitaryRank, string> = {
   GEN: 'General (cadastro antigo)',
 };
 
-export function isAllowedMilitaryRank(rank: string): rank is AllowedMilitaryRank {
-  return ALLOWED_MILITARY_RANKS.some(item => item.value === rank);
+export function isAllowedMilitaryRank(
+  rank: string,
+  allowedRanks: readonly AllowedMilitaryRank[] = ALLOWED_MILITARY_RANKS.map(item => item.value),
+): rank is AllowedMilitaryRank {
+  return allowedRanks.some(item => item === rank);
 }
 
 export function militaryRankLabel(rank: string): string {
@@ -340,6 +345,7 @@ export function militaryRankLabel(rank: string): string {
   if (allowed) return allowed.label;
   return LEGACY_RANK_LABELS[rank as LegacyMilitaryRank] || rank;
 }
+
 
 export const ACCOUNT_TYPES: { value: AccountType; label: string; icon: string }[] = [
   { value: 'CASH', label: 'Caixa Físico', icon: 'wallet' },

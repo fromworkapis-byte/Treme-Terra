@@ -1,9 +1,11 @@
 // ===== IMPORTAÇÃO EM MASSA DE INTEGRANTES =====
 import * as React from 'react';
 import { AlertCircle, Loader2, Upload } from 'lucide-react';
+import { useParams } from 'react-router-dom';
 import { Button, Textarea } from '../ui';
 import { useCreateMembersBulk } from '../../hooks/useFinancialData';
 import { parseMemberList } from '../../lib/memberImport';
+import { getRankOptions, resolveGroupId } from '../../lib/groups';
 import { militaryRankLabel } from '../../types';
 
 interface MemberImportFormProps {
@@ -12,10 +14,13 @@ interface MemberImportFormProps {
 }
 
 export function MemberImportForm({ onSuccess, onCancel }: MemberImportFormProps) {
+  const params = useParams();
+  const groupId = resolveGroupId(params.groupId);
+  const headings = getRankOptions(groupId);
   const [text, setText] = React.useState('');
   const [error, setError] = React.useState('');
   const bulkCreate = useCreateMembersBulk();
-  const parsed = React.useMemo(() => parseMemberList(text), [text]);
+  const parsed = React.useMemo(() => parseMemberList(text, groupId), [text, groupId]);
 
   const counts = React.useMemo(() => parsed.members.reduce<Record<string, number>>((total, member) => {
     total[member.rank] = (total[member.rank] || 0) + 1;
@@ -40,8 +45,10 @@ export function MemberImportForm({ onSuccess, onCancel }: MemberImportFormProps)
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-border/70 bg-tertiary/30 p-3 text-sm text-text-secondary">
-        <p>Cole a lista com os títulos <strong>Cabos</strong> e <strong>Soldados</strong>, seguida das linhas no formato <code>Nome - telefone</code>.</p>
-        <p className="mt-1 text-xs text-text-muted">Os integrantes entram como ativos, com data de ingresso de hoje e antiguidade na ordem da lista. Nada é removido ou substituído.</p>
+        <p>Cole a lista com os títulos {headings.map((item, index) => (
+          <React.Fragment key={item.value}>{index > 0 && ' e '}<strong>{militaryRankLabel(item.value)}</strong></React.Fragment>
+        ))}, seguida das linhas no formato <code>Nome - telefone</code>.</p>
+        <p className="mt-1 text-xs text-text-muted">Os integrantes entram como ativos, com data de ingresso de hoje e antiguidade na ordem da lista. Integrantes já cadastrados com o mesmo posto e nome são ignorados; nada é removido ou substituído.</p>
       </div>
 
       <Textarea
@@ -49,7 +56,7 @@ export function MemberImportForm({ onSuccess, onCancel }: MemberImportFormProps)
         value={text}
         onChange={event => { setText(event.target.value); setError(''); }}
         rows={12}
-        placeholder={'Cabos -\n1. Nome - 53999999999\n\nSoldados -\n1. Nome - 53888888888'}
+        placeholder={headings.map(item => `${militaryRankLabel(item.value)} -\n1. Nome - 53999999999`).join('\n\n')}
         hint="Cada linha deve ter nome e telefone. Texto após o telefone é ignorado."
       />
 

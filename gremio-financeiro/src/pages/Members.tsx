@@ -1,6 +1,7 @@
 // ===== MEMBERS PAGE =====
 import * as React from 'react';
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Plus, Edit, Trash, Camera, QrCode, CheckCircle2, X, Paperclip,
   ListChecks, GripVertical, Upload, Clipboard, MessageCircle, Users,
@@ -25,21 +26,25 @@ import { buildCharge, buildGroupCharge, getBillingSettings, monthLabel, sendChar
 import { buildPixQr } from '../lib/pix';
 import { CURRENT_USER } from '../lib/currentUser';
 import type { Member } from '../types';
-import { ALLOWED_MILITARY_RANKS, isAllowedMilitaryRank, militaryRankLabel } from '../types';
+import { isAllowedMilitaryRank, militaryRankLabel } from '../types';
+import { getAllowedRanks, resolveGroupId } from '../lib/groups';
 import { cn } from '../utils/cn';
 
 function amountInput(cents: number) {
   return (cents / 100).toFixed(2).replace('.', ',');
 }
 
-/** Cabo = verde (success), Soldado = azul (info). Cores diferenciadas. */
+/** Posto principal = verde (success), demais = azul (info). */
 function rankBadgeVariant(rank: string): 'success' | 'info' {
-  return rank === 'CB' ? 'success' : 'info';
+  return rank === 'CB' || rank === 'SG' ? 'success' : 'info';
 }
 
 type PaymentFilter = 'ALL' | 'PAID' | 'PENDING';
 
 export function Members() {
+  const params = useParams();
+  const groupId = resolveGroupId(params.groupId);
+  const allowedRanks = getAllowedRanks(groupId);
   const [search, setSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<'ACTIVE' | 'INACTIVE' | ''>('');
   const [selectedRank, setSelectedRank] = useState('');
@@ -98,17 +103,17 @@ export function Members() {
   }, [members, search, selectedStatus, selectedRank]);
 
   const rankOptions = React.useMemo(() => {
-    const options = ALLOWED_MILITARY_RANKS.map(rank => ({
-      value: rank.value as string,
-      label: rank.label,
+    const options = allowedRanks.map(rank => ({
+      value: rank as string,
+      label: militaryRankLabel(rank),
     }));
     const legacyRanks = Array.from(new Set((members || []).map(member => member.rank)))
-      .filter(rank => !isAllowedMilitaryRank(rank));
+      .filter(rank => !isAllowedMilitaryRank(rank, allowedRanks));
     for (const rank of legacyRanks) {
       options.push({ value: rank, label: militaryRankLabel(rank) });
     }
     return options;
-  }, [members]);
+  }, [members, allowedRanks]);
 
   const drag = useMemberDragReorder({
     members: members || [],

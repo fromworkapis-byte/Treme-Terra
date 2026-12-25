@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   setDoc,
@@ -11,6 +12,7 @@ import {
 import type { Table, Transaction } from 'dexie';
 import { firebaseConfigured, firestore } from '../lib/firebase';
 import type { CloudSyncQueueEntry, GremioDatabase } from './index';
+import type { GroupId } from '../lib/groups';
 
 const SYNC_TABLES = [
   { local: 'accounts', remote: 'accounts', key: 'id' },
@@ -34,10 +36,15 @@ const listeners = new Set<(status: SyncStatus) => void>();
 const dataListeners = new Set<() => void>();
 const queuedTransactions = new WeakSet<Transaction>();
 const transactionChanges = new WeakMap<Transaction, Map<string, CloudSyncQueueEntry>>();
-let status: SyncStatus = { state: 'connecting', message: 'Aguardando configuração do banco compartilhado.' };
+let status: SyncStatus = { state: 'connecting', message: 'Aguardando seleção do grêmio.' };
 let unsubscribes: Unsubscribe[] = [];
 let drainTimer: number | undefined;
 let isDraining = false;
+let activeGroupId: GroupId | null = null;
+let activeDb: GremioDatabase | null = null;
+let useLegacyTopLevel = false;
+const hookedDbs = new WeakSet<object>();
+let onlineHandlerRegistered = false;
 
 function setStatus(next: SyncStatus): void {
   status = next;
@@ -87,18 +94,39 @@ function chooseNewest(localRow: CloudRow, cloudRow: CloudRow): CloudRow {
   return getRowTimestamp(localRow) > getRowTimestamp(cloudRow) ? localRow : cloudRow;
 }
 
+function requireGroup(): GroupId {
+  if (!activeGroupId) throw new Error('Nenhum grêmio selecionado.');
+  return activeGroupId;
+}
+
+function targetCollection(table: SyncTable) {
+  if (!firestore) throw new Error('Firebase não está configurado.');
+  if (useLegacyTopLevel) return collection(firestore, table.remote);
+  return collection(firestore, 'groups', requireGroup(), table.remote);
+}
+
+function targetDoc(table: SyncTable, key: string) {
+  if (!firestore) throw new Error('Firebase não está configurado.');
+  if (useLegacyTopLevel) return doc(firestore, table.remote, key);
+  return doc(firestore, 'groups', requireGroup(), table.remote, key);
+}
+
 function registerTableHooks(db: GremioDatabase, table: SyncTable): void {
   const localTable = db.table(table.local) as Table<CloudRow, string>;
 
   const recordChange = (transaction: Transaction, change: CloudSyncQueueEntry): void => {
+    const groupId = activeGroupId;
+    if (!groupId) return;
     if (db.isRemoteWrite(table.local, change.key)) return;
+    const queued: CloudSyncQueueEntry = { ...change, groupId };
     let changes = transactionChanges.get(transaction);
     if (!changes) { changes = new Map<string, CloudSyncQueueEntry>(); transactionChanges.set(transaction, changes); }
-    changes.set(change.id, change);
+    changes.set(change.id, queued);
     if (queuedTransactions.has(transaction)) return;
     queuedTransactions.add(transaction);
     transaction.on('complete', () => {
       const entries = Array.from(changes?.values() || []);
+      if (!entries.length || !activeDb || activeDb !== db) return;
       void db.cloudSyncQueue.bulkPut(entries).then(() => drainPendingChanges(db)).catch(error => {
         setStatus({ state: 'error', message: error instanceof Error ? error.message : 'Erro ao guardar a fila de sincronização.' });
       });
@@ -130,18 +158,45 @@ function registerTableHooks(db: GremioDatabase, table: SyncTable): void {
 }
 
 export function registerCloudSyncHooks(db: GremioDatabase): void {
+  if (hookedDbs.has(db as object)) return;
+  hookedDbs.add(db as object);
   SYNC_TABLES.forEach(table => registerTableHooks(db, table));
-  window.addEventListener('online', () => void drainPendingChanges(db));
+  if (!onlineHandlerRegistered) {
+    onlineHandlerRegistered = true;
+    window.addEventListener('online', () => { if (activeDb) void drainPendingChanges(activeDb); });
+  }
+}
+
+export function stopCloudSync(): void {
+  unsubscribes.forEach(unsub => unsub());
+  unsubscribes = [];
+  window.clearTimeout(drainTimer);
+  isDraining = false;
+  activeDb = null;
+  activeGroupId = null;
+  useLegacyTopLevel = false;
+  setStatus({ state: 'connecting', message: 'Aguardando seleção do grêmio.' });
+}
+
+export async function configureCloudSync(groupId: GroupId, db: GremioDatabase): Promise<void> {
+  stopCloudSync();
+  activeGroupId = groupId;
+  activeDb = db;
+  // Cabos e Soldados permanece nas coleções de topo até a migração validada
+  // (marcador migrated=true); evita gravar em groups/cabos_soldados antes da hora.
+  useLegacyTopLevel = groupId === 'cabos_soldados';
+  setStatus({ state: 'connecting', message: 'Conectando ao banco compartilhado.' });
 }
 
 async function writeChanges(changes: CloudSyncQueueEntry[]): Promise<void> {
   if (!firestore) throw new Error('Firebase não está configurado.');
+  requireGroup();
   const deletes = changes.filter(change => change.action === 'delete');
   const upserts = changes.filter(change => change.action === 'upsert');
 
   for (const table of [...SYNC_TABLES].reverse()) {
     for (const change of deletes.filter(change => change.localTable === table.local)) {
-      await deleteDoc(doc(firestore, table.remote, change.key));
+      await deleteDoc(targetDoc(table, change.key));
     }
   }
 
@@ -151,27 +206,33 @@ async function writeChanges(changes: CloudSyncQueueEntry[]): Promise<void> {
       .filter(change => shouldSyncRow(table, change.row!));
     for (const change of rows) {
       const row = toDatabaseRow(change.row!);
-      await setDoc(doc(firestore, table.remote, change.key), row, { merge: false });
+      await setDoc(targetDoc(table, change.key), row, { merge: false });
     }
   }
 }
 
 async function drainPendingChanges(db: GremioDatabase): Promise<void> {
-  if (!firestore || isDraining) return;
+  if (!firestore || isDraining || !activeGroupId || activeDb !== db) return;
   isDraining = true;
   window.clearTimeout(drainTimer);
   try {
     while (true) {
-      const batch = await db.cloudSyncQueue.toArray();
-      if (!batch.length) break;
-      setStatus({ state: 'syncing', message: 'Salvando alterações no banco compartilhado…' });
+      if (!activeGroupId || activeDb !== db) break;
+      const batch = (await db.cloudSyncQueue.toArray()).filter(change => !change.groupId || change.groupId === activeGroupId);
+      if (!batch.length) {
+        // remove stale items from other groups? keep them (they belong to other local DB contexts) but this DB is group-specific.
+        const stale = (await db.cloudSyncQueue.toArray()).filter(change => change.groupId && change.groupId !== activeGroupId);
+        if (stale.length) await db.cloudSyncQueue.bulkDelete(stale.map(c => c.id));
+        break;
+      }
+      setStatus({ state: 'syncing', message: 'Salvando alterações no banco compartilhado.' });
       await writeChanges(batch);
       for (const queued of batch) {
         const current = await db.cloudSyncQueue.get(queued.id);
         if (current?.revision === queued.revision) await db.cloudSyncQueue.delete(queued.id);
       }
     }
-    setStatus({ state: 'connected', message: 'Banco compartilhado conectado.' });
+    if (activeGroupId && activeDb === db) setStatus({ state: 'connected', message: 'Banco compartilhado conectado.' });
   } catch (error) {
     console.error('Erro de sincronização Firebase:', error);
     const message = error instanceof Error ? error.message : (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string' ? (error as { message: string }).message : 'Erro inesperado ao sincronizar.');
@@ -184,7 +245,7 @@ async function drainPendingChanges(db: GremioDatabase): Promise<void> {
 
 async function readCloudTable(table: SyncTable): Promise<CloudRow[]> {
   if (!firestore) throw new Error('Firebase não está configurado.');
-  const snap = await getDocs(collection(firestore, table.remote));
+  const snap = await getDocs(targetCollection(table));
   return snap.docs.map(d => ({ ...(d.data() as CloudRow), [table.key]: d.id })).filter(row => shouldSyncRow(table, row));
 }
 
@@ -193,13 +254,24 @@ async function readCloudSnapshot(): Promise<Map<string, CloudRow[]>> {
   return new Map(results);
 }
 
+async function resolveStorageMode(groupId: GroupId): Promise<void> {
+  if (groupId !== 'cabos_soldados' || !firestore) {
+    useLegacyTopLevel = false;
+    return;
+  }
+  // Cabos e Soldados: usa coleções de topo até a migração para groups/cabos_soldados
+  // ser concluída, validada e confirmada pelo marcador migrated=true no doc do grupo.
+  const meta = await getDoc(doc(firestore, 'groups', groupId));
+  useLegacyTopLevel = !(meta.exists() && meta.data().migrated === true);
+}
+
 export async function initializeCloudData(db: GremioDatabase): Promise<void> {
   if (!firebaseConfigured || !firestore) throw new Error('Configure o Firebase (VITE_FIREBASE_* no ambiente).');
-  setStatus({ state: 'connecting', message: 'Conectando ao banco compartilhado…' });
+  if (!activeGroupId || activeDb !== db) throw new Error('Sincronização não configurada para o grêmio ativo.');
+  setStatus({ state: 'connecting', message: 'Conectando ao banco compartilhado.' });
+  await resolveStorageMode(activeGroupId);
   const cloudSnapshot = await readCloudSnapshot();
-  const hasCloudData = Array.from(cloudSnapshot.values()).some(rows => rows.length > 0);
-
-  const queuedChanges = await db.cloudSyncQueue.toArray();
+  const queuedChanges = (await db.cloudSyncQueue.toArray()).filter(change => !change.groupId || change.groupId === activeGroupId);
   const pendingDeletes = new Set(queuedChanges.filter(change => change.action === 'delete').map(change => `${change.localTable}:${change.key}`));
 
   for (const table of SYNC_TABLES) {
@@ -223,7 +295,6 @@ export async function initializeCloudData(db: GremioDatabase): Promise<void> {
       await db.applyRemoteWrite(table.local, key, () => db.table(table.local).put(row));
     }
 
-    // Envia s? o que falta na nuvem ou o que ? mais novo localmente (evita estourar cota).
     const toUpload = rows.filter(row => {
       const key = getRowKey(table, row);
       const localRow = localByKey.get(key);
@@ -242,6 +313,7 @@ export async function initializeCloudData(db: GremioDatabase): Promise<void> {
         key: getRowKey(table, row),
         row,
         revision: 'init',
+        groupId: activeGroupId!,
       })));
     }
   }
@@ -250,12 +322,14 @@ export async function initializeCloudData(db: GremioDatabase): Promise<void> {
 function startRealtime(db: GremioDatabase): Promise<void> {
   if (!firestore) return Promise.reject(new Error('Firebase não está configurado.'));
   if (unsubscribes.length) return Promise.resolve();
+  const groupId = requireGroup();
 
   return new Promise((resolve) => {
     const readyTables = new Set<string>();
     let resolved = false;
     for (const table of SYNC_TABLES) {
-      const unsub = onSnapshot(collection(firestore, table.remote), async (snapshot) => {
+      const unsub = onSnapshot(targetCollection(table), async (snapshot) => {
+        if (activeDb !== db || activeGroupId !== groupId) return;
         for (const change of snapshot.docChanges()) {
           const row = { ...(change.doc.data() as CloudRow), [table.key]: change.doc.id } as CloudRow;
           if (!shouldSyncRow(table, row) && change.type !== 'removed') continue;
@@ -291,13 +365,12 @@ function startRealtime(db: GremioDatabase): Promise<void> {
 export async function startCloudSync(db: GremioDatabase): Promise<void> {
   if (!firestore) throw new Error('Firebase não está configurado.');
   await startRealtime(db);
-  // Não reenviar todos os registros a cada abertura: isso estoura a cota do Firestore.
-  // A carga inicial/mesclagem fica em initializeCloudData; aqui só drenamos pendências locais.
   await drainPendingChanges(db);
 }
 
 export async function replaceCloudDataWithLocal(db: GremioDatabase): Promise<void> {
   if (!firestore) throw new Error('Firebase não está configurado.');
+  if (!activeGroupId || activeDb !== db) throw new Error('Sincronização não configurada para o grêmio ativo.');
   await db.cloudSyncQueue.clear();
   const [cloudSnapshot, ...localSnapshots] = await Promise.all([
     readCloudSnapshot(),
@@ -312,7 +385,7 @@ export async function replaceCloudDataWithLocal(db: GremioDatabase): Promise<voi
     for (const row of remoteRows) {
       const key = getRowKey(table, row);
       if (localKeys.has(key)) continue;
-      await deleteDoc(doc(firestore, table.remote, key));
+      await deleteDoc(targetDoc(table, key));
     }
   }
 
@@ -321,9 +394,15 @@ export async function replaceCloudDataWithLocal(db: GremioDatabase): Promise<voi
     const rows = localSnapshots[index].filter(row => shouldSyncRow(table, row));
     for (const row of rows) {
       const key = getRowKey(table, row);
-      await setDoc(doc(firestore, table.remote, key), toDatabaseRow(row), { merge: false });
+      await setDoc(targetDoc(table, key), toDatabaseRow(row), { merge: false });
     }
   }
   await drainPendingChanges(db);
 }
+
+
+
+
+
+
 

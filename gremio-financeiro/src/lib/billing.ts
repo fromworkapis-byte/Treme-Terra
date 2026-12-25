@@ -1,5 +1,6 @@
-// ===== CONFIGURAÇÃO DA COBRANÇA MENSAL =====
-import { db, formatBRL, getCurrentMonthYear } from '../db';
+﻿// ===== CONFIGURAÇÃO DA COBRANÇA MENSAL =====
+import { db, formatBRL, getCurrentMonthYear, getActiveGroupId } from '../db';
+import { getGroup } from './groups';
 import type { PaymentMethod } from '../types';
 import type { PixKeyType } from './pix';
 import { buildPixPayload, buildPixQr, buildTxid } from './pix';
@@ -157,7 +158,7 @@ export function buildMessage(memberName: string, monthYear: string, settings: Bi
   return [
     `Olá, ${firstName}!`,
     '',
-    `Mensalidade de ${monthLabel(monthYear)} da 1ª CFz - Treme Terra.`,
+    `Mensalidade de ${monthLabel(monthYear)} do Grêmio ${getGroup(getActiveGroupId() || 'cabos_soldados').name}.`,
     `Valor: ${formatBRL(settings.monthlyAmount)}`,
     '',
     'PIX Copia e Cola:',
@@ -247,3 +248,4 @@ export async function runMonthlyBilling(): Promise<BillingState | null> {
   if (!settings.autoSend) return null;
   return sendMonthlyCharges(month, settings);
 }
+

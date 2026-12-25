@@ -1,10 +1,12 @@
-// ===== SETTINGS PAGE =====
+﻿// ===== SETTINGS PAGE =====
 import * as React from 'react';
 import { useState } from 'react';
 import { Download, Upload, Trash2, Shield, Database, Building, Palette, Globe, Plus, Edit, AlertCircle, QrCode, CheckCircle2 } from 'lucide-react';
 import { Button, Input, Card, CardContent, CardHeader, CardTitle, CardDescription, Switch, Tabs, TabsList, TabsTrigger, TabsContent, Modal, Badge, Table, TableHeader, TableBody, TableHead, TableRow, TableCell, ScrollArea } from '../components/ui';
 import { PageHeader } from '../components/layout';
 import { db, exportBackup, importBackup, formatBRL } from '../db';
+import { getGroup, isGroupId } from '../lib/groups';
+import { useParams } from 'react-router-dom';
 import { useAccounts, useDeleteAccount } from '../hooks/useFinancialData';
 import { useCategories, useDeleteCategory } from '../hooks/useFinancialData';
 import { useMembers, useDeleteMember } from '../hooks/useFinancialData';
@@ -33,19 +35,21 @@ export function Settings() {
   const [restoring, setRestoring] = useState(false);
   const [generalMessage, setGeneralMessage] = useState('');
   const [savingGeneral, setSavingGeneral] = useState(false);
+  const params = useParams();
+  const group = getGroup(isGroupId(params.groupId) ? params.groupId : 'cabos_soldados');
   const [generalSettings, setGeneralSettings] = useState({
-    unitName: '1ª Companhia de Fuzileiros - Treme Terra',
-    unitShortName: '1ª CFz - Treme Terra',
+    unitName: group.unitName,
+    unitShortName: group.unitShortName,
   });
 
   React.useEffect(() => {
     Promise.all([db.settings.get('unitName'), db.settings.get('unitShortName')]).then(([name, shortName]) => {
       setGeneralSettings({
-        unitName: typeof name?.value === 'string' ? name.value : '1ª Companhia de Fuzileiros - Treme Terra',
-        unitShortName: typeof shortName?.value === 'string' ? shortName.value : '1ª CFz - Treme Terra',
+        unitName: typeof name?.value === 'string' ? name.value : group.unitName,
+        unitShortName: typeof shortName?.value === 'string' ? shortName.value : group.unitShortName,
       });
     }).catch(() => {});
-  }, []);
+  }, [group]);
 
   const { data: accounts } = useAccounts();
   const { data: categories } = useCategories();
@@ -129,7 +133,7 @@ export function Settings() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gremio-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `gremio-backup-${group.id}-${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -591,3 +595,7 @@ function SettingsSectionHeader({
     </div>
   );
 }
+
+
+
+

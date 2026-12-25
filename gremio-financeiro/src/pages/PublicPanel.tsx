@@ -1,4 +1,4 @@
-// ===== PAINEL PÚBLICO (SOMENTE LEITURA) =====
+﻿// ===== PAINEL PÚBLICO (SOMENTE LEITURA) =====
 import * as React from 'react';
 import { AlertCircle, CheckCircle2, Lock, RefreshCw, Users, Wallet } from 'lucide-react';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui';
@@ -8,6 +8,8 @@ import { formatBRL, formatDateBR, getCurrentMonthYear } from '../db';
 import { getCloudSyncStatus, subscribeCloudSyncStatus } from '../db/cloudSync';
 import { getBillingSettings } from '../lib/billing';
 import { militaryRankLabel } from '../types';
+import { useParams } from 'react-router-dom';
+import { getGroup, isGroupId } from '../lib/groups';
 import { cn } from '../utils/cn';
 import { Receipt, ArrowUpRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '../components/ui';
@@ -23,6 +25,8 @@ function monthTitle(monthYear: string): string {
 }
 
 export function PublicPanel() {
+  const params = useParams();
+  const group = getGroup(isGroupId(params.groupId) ? params.groupId : 'cabos_soldados');
   const monthYear = React.useMemo(() => getCurrentMonthYear(), []);
   const [syncStatus, setSyncStatus] = React.useState(getCloudSyncStatus());
   const [monthlyAmount, setMonthlyAmount] = React.useState(2000);
@@ -67,10 +71,10 @@ export function PublicPanel() {
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 rotate-45 items-center justify-center rounded-[9px] border border-brass/50 bg-surface-2" aria-hidden="true">
-              <span className="-rotate-45 text-[10px] font-bold text-brass">1ª</span>
+              <span className="-rotate-45 text-[10px] font-bold text-brass">{group.shortName.slice(0,2)}</span>
             </div>
             <div className="min-w-0 leading-tight">
-              <p className="truncate font-display text-sm font-bold text-text-primary">1ª CFz · Treme Terra</p>
+              <p className="truncate font-display text-sm font-bold text-text-primary">{group.unitShortName}</p>
               <p className="text-xs text-text-muted">Painel público do grêmio</p>
             </div>
           </div>
@@ -271,3 +275,4 @@ export function PublicPanel() {
     </div>
   );
 }
+

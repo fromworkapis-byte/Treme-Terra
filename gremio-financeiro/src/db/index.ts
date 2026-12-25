@@ -1,4 +1,4 @@
-// ===== DEXIE DATABASE (INDEXEDDB) =====
+﻿// ===== DEXIE DATABASE (INDEXEDDB) =====
 import Dexie, { type EntityTable } from 'dexie';
 import type {
   User,
@@ -23,10 +23,14 @@ import type {
 import { CURRENT_USER } from '../lib/currentUser';
 import type { BillingSettings } from '../lib/billing';
 import {
+  configureCloudSync,
   initializeCloudData,
   registerCloudSyncHooks,
   startCloudSync,
+  stopCloudSync,
 } from './cloudSync';
+import type { GroupId } from '../lib/groups';
+import { getGroup } from '../lib/groups';
 
 export interface CloudSyncQueueEntry {
   id: string;
@@ -36,6 +40,7 @@ export interface CloudSyncQueueEntry {
   key: string;
   row?: Record<string, unknown>;
   revision: string;
+  groupId?: GroupId;
 }
 
 // ===== DATABASE CLASS =====
@@ -56,9 +61,11 @@ export class GremioDatabase extends Dexie {
   updateAllAccountBalances!: () => Promise<void>;
   recalculateAccountBalance!: (accountId: string) => Promise<number>;
   private readonly remoteWriteKeys = new Set<string>();
+  readonly groupId: GroupId;
 
-  constructor() {
-    super('GremioFinanceiroDB');
+  constructor(groupId: GroupId, databaseName?: string) {
+    super(databaseName || `GremioFinanceiroDB_${groupId}`);
+    this.groupId = groupId;
     this.version(1).stores({
       users: 'id, email, role, isActive',
       members: 'id, rank, name, ordem, status, joinedAt',
@@ -258,44 +265,159 @@ export class GremioDatabase extends Dexie {
   }
 }
 
-export const db = new GremioDatabase();
+let activeDb: GremioDatabase | null = null;
+let activeGroupId: GroupId | null = null;
+let activationPromise: Promise<GremioDatabase> | null = null;
 
-registerCloudSyncHooks(db);
+function getActiveDb(): GremioDatabase {
+  if (!activeDb) throw new Error('Nenhum grêmio selecionado.');
+  return activeDb;
+}
 
-export async function initializeLocalDatabase(): Promise<void> {
-  await seedDatabase();
+export function getActiveGroupId(): GroupId | null { return activeGroupId; }
+export function getDb(): GremioDatabase { return getActiveDb(); }
+
+export const db: GremioDatabase = new Proxy({} as GremioDatabase, {
+  get(_target, prop) {
+    const value = (getActiveDb() as unknown as Record<PropertyKey, unknown>)[prop];
+    return typeof value === 'function' ? (value as Function).bind(getActiveDb()) : value;
+  },
+});
+
+// hooks registered per DB instance in constructor/activate
+
+async function migrateLegacyLocalDbIfNeeded(groupId: GroupId, next: GremioDatabase): Promise<void> {
+  if (groupId !== 'cabos_soldados') return;
+  const hasLocalData = (await next.settings.count()) > 0 || (await next.members.count()) > 0 || (await next.accounts.count()) > 0;
+  if (hasLocalData) return;
+  const legacyNames = await Dexie.getDatabaseNames();
+  if (!legacyNames.includes('GremioFinanceiroDB')) return;
+  const legacy = new GremioDatabase('cabos_soldados', 'GremioFinanceiroDB');
+  await legacy.open();
   try {
-    await migrateMemberPaymentEntries();
-  } catch (error) {
-    console.error('Erro na migração de mensalidades:', error);
+    const tables = ['users','members','accounts','categories','entries','expenses','transfers','memberPayments','attachments','auditLogs','settings'] as const;
+    const rows = await Promise.all(tables.map(t => legacy.table(t).toArray()));
+    const hasLegacy = rows.some(r => r.length > 0);
+    if (!hasLegacy) return;
+    await next.transaction('rw', next.tables, async () => {
+      for (let i=0;i<tables.length;i++) {
+        const table = next.table(tables[i]);
+        await table.clear();
+        if (rows[i].length) await table.bulkPut(rows[i]);
+      }
+    });
+  } finally {
+    legacy.close();
   }
-  await ensureBalanceRepair();
-  try {
-    await repairOrphanedMovements();
-  } catch (error) {
-    console.error('Erro ao reparar movimentações órfãs:', error);
+}
+
+export async function activateGroup(groupId: GroupId): Promise<GremioDatabase> {
+  if (activeDb && activeGroupId === groupId) return activeDb;
+  if (activationPromise && activeGroupId === groupId) return activationPromise;
+  activationPromise = (async () => {
+    stopCloudSync();
+    if (activeDb && activeGroupId !== groupId) activeDb.close();
+    const next = new GremioDatabase(groupId);
+    next.updateAccountBalance = updateAccountBalance;
+    next.updateAllAccountBalances = updateAllAccountBalances;
+    next.recalculateAccountBalance = recalculateAccountBalance;
+    registerCloudSyncHooks(next);
+    await next.open();
+    await migrateLegacyLocalDbIfNeeded(groupId, next);
+    activeDb = next;
+    activeGroupId = groupId;
+    await configureCloudSync(groupId, next);
+    return next;
+  })();
+  try { return await activationPromise; } finally { activationPromise = null; }
+}
+
+export async function deactivateGroup(): Promise<void> {
+  stopCloudSync();
+  if (activeDb) activeDb.close();
+  activeDb = null;
+  activeGroupId = null;
+}
+
+export async function initializeLocalDatabase(groupId: GroupId): Promise<void> {
+  await activateGroup(groupId);
+  await seedDatabase(groupId);
+  if (groupId === 'cabos_soldados') {
+    try { await migrateMemberPaymentEntries(); } catch (error) { console.error('Erro na migração de mensalidades:', error); }
+    await ensureBalanceRepair();
+    try { await repairOrphanedMovements(); } catch (error) { console.error('Erro ao reparar movimentações órfãs:', error); }
+    try { await removeDuplicateMemberCopies(); } catch (error) { console.error('Erro ao remover cópias duplicadas do efetivo:', error); }
   }
+}
+
+// Cópias do efetivo importadas em 26/11/2026 sem pagamento nem comprovante.
+// Os documentos que possuíam pagamentos/anexos foram mantidos com os mesmos IDs.
+const DUPLICATE_MEMBER_COPY_IDS = [
+  'aafc33ca-4b54-4d41-b0cb-8e3b0bad1097',
+  'e64a9df2-6de6-4ea9-b06c-8af0cb0a1d36',
+  '34fcfd75-cc57-4750-adff-1004135e8236',
+  '0a2e7adb-9fa0-46e2-ab03-230fc06b3897',
+  'deae7f82-17c3-46fc-88e4-6d992ea1329e',
+  '9310ca28-7686-46a8-96f4-5e93f48fcb7e',
+  '54c5692d-ccf8-49ab-98b3-c4521554a1aa',
+  'd5e7805e-ede7-4a41-8dec-5638326aec99',
+  'c77c330f-bcb5-406c-a892-66d48794b720',
+  '76f4cbb0-13b3-4b44-9293-1d3ff090cb49',
+  'd320860c-2306-4817-b9fe-7dbafd08d697',
+  'f9ca6d6e-721c-467c-aaf9-e95e3ce82c75',
+  '0f63cfc1-87ee-49d2-aa43-730d6e38afe6',
+  '5e3703ad-d0b5-4e2a-a97f-090bf3339934',
+  '7787ace4-e2e9-4948-a9a4-fd7c3ab9c348',
+  '288bc096-c07f-4507-b86f-fcdff733c71f',
+  '6bb26c9b-79db-4f4a-b097-da75ccc924ea',
+  'de11d05a-0d2d-4a43-9276-60eb4ce896a6',
+  '4d472079-8f84-4e38-80d5-b7127e54c306',
+  '2f2c409a-fafe-4906-a680-65ee2ece86b6',
+];
+
+export async function removeDuplicateMemberCopies(): Promise<number> {
+  const instance = getActiveDb();
+  if (getActiveGroupId() !== 'cabos_soldados') return 0;
+  const [payments, attachments, existing] = await Promise.all([
+    instance.memberPayments.toArray(),
+    instance.attachments.toArray(),
+    instance.members.bulkGet(DUPLICATE_MEMBER_COPY_IDS),
+  ]);
+  const paymentIds = new Set(payments.map(p => p.id));
+  let removed = 0;
+  for (const entry of existing) {
+    const id = entry?.id;
+    if (!id) continue;
+    const hasPayments = payments.some(p => p.memberId === id);
+    const hasAttachment = attachments.some(a =>
+      (String(a.entityType) === 'MEMBER' && a.entityId === id)
+      || (a.entityType === 'MEMBER_PAYMENT' && paymentIds.has(a.entityId) && payments.some(p => p.id === a.entityId && p.memberId === id)),
+    );
+    if (hasPayments || hasAttachment) continue;
+    await instance.applyRemoteWrite('members', id, () => instance.members.delete(id));
+    removed++;
+  }
+  if (removed) {
+    await instance.cloudSyncQueue.bulkDelete(DUPLICATE_MEMBER_COPY_IDS.map(id => `members:${id}`));
+  }
+  return removed;
 }
 
 export async function ensureBalanceRepair(): Promise<void> {
-  await applyBalanceRepair2026_12().catch((error) => {
-    console.error('Erro ao aplicar correção de saldo:', error);
-  });
+  if (getActiveGroupId() !== 'cabos_soldados') return;
+  await applyBalanceRepair2026_12().catch((error) => { console.error('Erro ao aplicar correção de saldo:', error); });
 }
 
-export async function startSharedSync(): Promise<void> {
+export async function startSharedSync(groupId: GroupId): Promise<void> {
+  const instance = await activateGroup(groupId);
   try {
     const timeout = new Promise<never>((_, reject) => {
-      window.setTimeout(() => {
-        reject(new Error('Tempo esgotado ao conectar no Firebase. Verifique se o Firestore Database foi criado e se as regras foram publicadas.'));
-      }, 15000);
+      window.setTimeout(() => { reject(new Error('Tempo esgotado ao conectar no Firebase. Verifique se o Firestore Database foi criado e se as regras foram publicadas.')); }, 15000);
     });
-
     await Promise.race([
       (async () => {
-        await initializeCloudData(db);
-        await startCloudSync(db);
-        // Reaplica correção após sync para o caso da nuvem ter sobrescrito o estado local.
+        await initializeCloudData(instance);
+        await startCloudSync(instance);
         await ensureBalanceRepair();
       })(),
       timeout,
@@ -303,22 +425,16 @@ export async function startSharedSync(): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro ao conectar ao banco compartilhado.';
     const { getCloudSyncStatus, reportCloudSyncError } = await import('./cloudSync');
-    if (getCloudSyncStatus().state !== 'error') {
-      reportCloudSyncError(`Falha ao conectar: ${message}`);
-    }
+    if (getCloudSyncStatus().state !== 'error') reportCloudSyncError(`Falha ao conectar: ${message}`);
     console.error('Erro ao sincronizar com Firebase:', error);
   }
 }
 
-export async function initializeSharedDatabase(): Promise<void> {
-  await initializeLocalDatabase();
-  await startSharedSync();
+export async function initializeSharedDatabase(groupId: GroupId): Promise<void> {
+  await initializeLocalDatabase(groupId);
+  await startSharedSync(groupId);
 }
-
-// Attach helper functions to db instance
-db.updateAccountBalance = updateAccountBalance;
-db.updateAllAccountBalances = updateAllAccountBalances;
-db.recalculateAccountBalance = recalculateAccountBalance;
+// Helper functions are attached to each activated DB instance.
 
 // ===== ANEXOS (COMPROVANTES) =====
 
@@ -542,7 +658,8 @@ export async function deleteMemberPaymentRecord(id: string): Promise<void> {
 }
 
 /** Cria entradas para pagamentos antigos que ainda não viraram lançamento. */
-export async function migrateMemberPaymentEntries(): Promise<void> {
+export async function migrateMemberPaymentEntries(_db?: GremioDatabase): Promise<void> {
+  if ((await db.memberPayments.count()) === 0) return;
   const flag = await db.settings.get('duesEntriesMigrated');
   if ((flag?.value as { done?: boolean } | undefined)?.done) {
     await dedupeMemberPaymentEntries();
@@ -580,7 +697,7 @@ export async function migrateMemberPaymentEntries(): Promise<void> {
  * em lugar nenhum. Reatribui para a conta correta (pela configuração de cobrança
  * ou pela única conta ativa).
  */
-async function applyBalanceRepair2026_12(): Promise<void> {
+async function applyBalanceRepair2026_12(_db?: GremioDatabase): Promise<void> {
   const accounts = await db.accounts.toArray();
   const now = new Date().toISOString();
   let nubankPix =
@@ -710,7 +827,7 @@ async function hasAccountMovements(accountId: string): Promise<boolean> {
   return Boolean(entry || expense || transferOut || transferIn);
 }
 
-export async function repairOrphanedMovements(): Promise<number> {
+export async function repairOrphanedMovements(_db?: GremioDatabase): Promise<number> {
   const [accounts, entries, expenses, transfers] = await Promise.all([
     db.accounts.toArray(),
     db.entries.toArray(),
@@ -755,7 +872,7 @@ export async function repairOrphanedMovements(): Promise<number> {
   return orphanEntries.length + orphanExpenses.length + orphanTransfers.length;
 }
 
-export async function dedupeMemberPaymentEntries(): Promise<number> {
+export async function dedupeMemberPaymentEntries(_db?: GremioDatabase): Promise<number> {
   const [payments, entries] = await Promise.all([
     db.memberPayments.toArray(),
     db.entries.toArray(),
@@ -786,7 +903,8 @@ export async function dedupeMemberPaymentEntries(): Promise<number> {
 }
 
 // ===== SEED DATA =====
-export async function seedDatabase() {
+export async function seedDatabase(groupId: GroupId = getActiveGroupId() || 'cabos_soldados') {
+  const group = getGroup(groupId);
   const userCount = await db.users.count();
   if (userCount > 0) {
     // Migração leve: contas antigas sem initialBalance.
@@ -795,7 +913,7 @@ export async function seedDatabase() {
     if (legacy.length) {
       await db.accounts.bulkPut(legacy.map(a => ({
         ...a,
-        initialBalance: 0, // sistema antigo calculava saldo só pelas movimentações
+        initialBalance: 0,
         updatedAt: new Date().toISOString(),
       })));
       await updateAllAccountBalances();
@@ -803,28 +921,28 @@ export async function seedDatabase() {
     return;
   }
 
-  const now = new Date().toISOString();
+  // Cabos e Soldados: dados vêm da migração/sync da nuvem (ou migração do IndexedDB legado).
+  // Não semear defaults para evitar sobrescrever configurações migradas.
+  if (groupId === 'cabos_soldados') return;
 
-  // Admin user
+  const now = new Date().toISOString();
   await db.users.add({
-    id: 'admin-001',
-    email: 'admin@gremio.local',
-    passwordHash: 'dev-admin-hash', // Gremio@2026!Admin
-    name: 'Administrador do Sistema',
+    id: `admin-${groupId}`,
+    email: `admin@${groupId}.local`,
+    passwordHash: 'local-no-auth',
+    name: `Administrador - ${group.name}`,
     role: 'ADMIN',
     isActive: true,
     createdAt: now,
     updatedAt: now,
   });
 
-  // Contas iniciais
   await db.accounts.bulkAdd([
     { id: 'acc-cash', name: 'Caixa Físico', type: 'CASH', initialBalance: 0, balance: 0, isActive: true, description: 'Dinheiro em espécie na tesouraria', createdAt: now, updatedAt: now },
-    { id: 'acc-bank', name: 'Conta Bancária', type: 'BANK', initialBalance: 0, balance: 0, isActive: true, description: 'Conta corrente do grêmio (valor inicial)', createdAt: now, updatedAt: now },
+    { id: 'acc-bank', name: 'Conta Bancária', type: 'BANK', initialBalance: 0, balance: 0, isActive: true, description: 'Conta corrente do grêmio', createdAt: now, updatedAt: now },
     { id: 'acc-pix', name: 'PIX', type: 'PIX', initialBalance: 0, balance: 0, isActive: true, description: 'Chave PIX do grêmio', createdAt: now, updatedAt: now },
   ]);
 
-  // Categorias de Entrada
   const incomeCategories = [
     { name: 'Mensalidades', color: '#3b82f6' },
     { name: 'Contribuições', color: '#10b981' },
@@ -834,20 +952,10 @@ export async function seedDatabase() {
     { name: 'Vendas', color: '#22c55e' },
     { name: 'Outros Recebimentos', color: '#64748b' },
   ];
+  await db.categories.bulkAdd(incomeCategories.map((c, i) => ({
+    id: `cat-inc-${i + 1}`, name: c.name, type: 'INCOME' as CategoryType, color: c.color, isActive: true, createdAt: now, updatedAt: now,
+  })));
 
-  await db.categories.bulkAdd(
-    incomeCategories.map((c, i) => ({
-      id: `cat-inc-${i + 1}`,
-      name: c.name,
-      type: 'INCOME' as CategoryType,
-      color: c.color,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    }))
-  );
-
-  // Categorias de Despesa
   const expenseCategories = [
     { name: 'Alimentação', color: '#ef4444' },
     { name: 'Eventos', color: '#f97316' },
@@ -859,31 +967,19 @@ export async function seedDatabase() {
     { name: 'Transporte', color: '#06b6d4' },
     { name: 'Outros Gastos', color: '#64748b' },
   ];
+  await db.categories.bulkAdd(expenseCategories.map((c, i) => ({
+    id: `cat-exp-${i + 1}`, name: c.name, type: 'EXPENSE' as CategoryType, color: c.color, isActive: true, createdAt: now, updatedAt: now,
+  })));
 
-  await db.categories.bulkAdd(
-    expenseCategories.map((c, i) => ({
-      id: `cat-exp-${i + 1}`,
-      name: c.name,
-      type: 'EXPENSE' as CategoryType,
-      color: c.color,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    }))
-  );
-
-  // Configurações iniciais
   await db.settings.bulkAdd([
-    { key: 'unitName', value: '1ª Companhia de Fuzileiros - Treme Terra', description: 'Nome da unidade', updatedAt: now },
-    { key: 'unitShortName', value: '1ª CFz - Treme Terra', description: 'Nome abreviado', updatedAt: now },
+    { key: 'unitName', value: group.unitName, description: 'Nome da unidade', updatedAt: now },
+    { key: 'unitShortName', value: group.unitShortName, description: 'Nome abreviado', updatedAt: now },
     { key: 'currency', value: 'BRL', description: 'Moeda', updatedAt: now },
     { key: 'dateFormat', value: 'DD/MM/YYYY', description: 'Formato de data', updatedAt: now },
-    { key: 'firstAccess', value: true, description: 'Primeiro acesso - trocar senha', updatedAt: now },
   ]);
 
-  console.log('✅ Banco de dados populado com dados iniciais');
+  console.log(`✅ Banco de dados populado (${group.name})`);
 }
-
 // ===== HELPERS DE CÁLCULO =====
 
 export async function recalculateAccountBalance(accountId: string): Promise<number> {
@@ -1108,3 +1204,17 @@ export async function importBackup(data: BackupData): Promise<void> {
     ]);
   });
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
